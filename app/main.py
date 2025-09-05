@@ -44,12 +44,13 @@ def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
     g["CVR"]  = (g["Order 14d"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
     g["CPC"]  = (g["Spend"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
     g["ACOS"] = (g["Spend"]/g["Sales 14d"]).replace([np.inf,-np.inf],0).fillna(0)
+    # ROAS intentionally omitted
     g["NE/NP"] = ""
     g["Comments"] = ""
     return g[cols].sort_values(["Sales 14d","Click"], ascending=[False, False]).reset_index(drop=True)
 
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
-    # Always start at row 9 (header=8)
+    # BackView: rows 1–8 are metadata; real header is row 9 (0-index -> header=8)
     if file_name.lower().endswith((".xlsx", ".xls")):
         df = pd.read_excel(io.BytesIO(buf), sheet_name=0, header=8)
     else:
@@ -92,15 +93,37 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
 
     return df[needed]
 
+def make_unique_sheet_name(name: str, used_lower: set) -> str:
+    """
+    Sanitize, truncate to 31 chars, and ensure uniqueness (case-insensitive).
+    Append ' (2)', ' (3)', ... if needed, staying within 31 chars.
+    """
+    # Replace invalid Excel chars: : \ / ? * [ ]
+    name = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(name))
+    # Trim whitespace and collapse spaces/pipes
+    name = re.sub(r'\s+', ' ', name).strip()
+    if not name:
+        name = "Sheet"
+    base = name[:31]
+    cand = base
+    i = 2
+    while cand.lower() in used_lower:
+        suffix = f" ({i})"
+        cand = (base[:31-len(suffix)] + suffix)[:31]
+        i += 1
+    used_lower.add(cand.lower())
+    return cand
+
 @app.get("/", response_class=HTMLResponse)
 def home():
     return """
     <h2>Ecomlabs N-Gram Processor</h2>
-    <p>POST a BackView Search Term export to <code>/process</code> to receive an Excel download.</p>
+    <p>Upload a BackView Search Term export to receive an Excel with per-campaign Monogram / Bigram / Trigram tables.</p>
     <form action="/process" method="post" enctype="multipart/form-data">
       <input type="file" name="file" accept=".xlsx,.xls,.csv,.txt" required />
       <button type="submit">Generate</button>
     </form>
+    <p style="font-size:12px;color:#666">Note: Exact match (Ex.) and Display (SDI/SDV) campaigns are skipped. ASIN-only queries removed.</p>
     """
 
 @app.post("/process")
@@ -113,48 +136,59 @@ async def process(file: UploadFile = File(...)):
 
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
+        book = writer.book
+
+        # Formats
+        header_fmt = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})  # orange headers
+        grey_fmt   = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})   # NE/NP & Comments
+        title_fmt  = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
+
+        def write_pretty_table(ws, start_col, title, dfx):
+            # Title
+            ws.write(0, start_col, title, title_fmt)
+            # Headers
+            cols = list(dfx.columns)
+            for j, col in enumerate(cols):
+                fmt = grey_fmt if col in ("NE/NP","Comments") else header_fmt
+                ws.write(1, start_col + j, col, fmt)
+            # Body
+            for i, row in enumerate(dfx.itertuples(index=False), start=2):
+                for j, val in enumerate(row):
+                    ws.write(i, start_col + j, val)
+            # Next block start (with one empty spacer column)
+            return start_col + len(cols) + 1
+
+        used_lower = set()
+
         for camp, sub in df.groupby("Campaign Name"):
             cname = str(camp)
             if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
                 continue
 
-            sheet_name = (cname[:31] or "Campaign")
-            ws = writer.book.add_worksheet(sheet_name)
+            sheet_name = make_unique_sheet_name(cname, used_lower)
+            ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
 
-            # Formats
-            header_fmt = writer.book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
-            grey_fmt   = writer.book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
-            title_fmt  = writer.book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
-
-            def write_pretty_table(start_col, title, dfx):
-                ws.write(0, start_col, title, title_fmt)
-                cols = list(dfx.columns)
-                for j, col in enumerate(cols):
-                    fmt = header_fmt
-                    if col in ["NE/NP","Comments"]:
-                        fmt = grey_fmt
-                    ws.write(1, start_col+j, col, fmt)
-                for i, row in enumerate(dfx.itertuples(index=False), start=2):
-                    for j, val in enumerate(row):
-                        ws.write(i, start_col+j, val)
-                return start_col + len(cols) + 1  # add a spacer col
-
-            # Tables in order: Monogram, Bigram, Trigram, Search Term
-            mono, bi, tri = build_ngram(sub,1), build_ngram(sub,2), build_ngram(sub,3)
-            raw = sub.rename(columns={"Query":"Search Term"})[
+            # Build tables in order: Monogram → Bigram → Trigram → Search Term
+            mono = build_ngram(sub, 1)
+            bi   = build_ngram(sub, 2)
+            tri  = build_ngram(sub, 3)
+            raw  = sub.rename(columns={"Query":"Search Term"})[
                 ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d","Campaign Name"]
             ]
 
             col = 0
-            col = write_pretty_table(col, "Monogram", mono)
-            col = write_pretty_table(col, "Bigram", bi)
-            col = write_pretty_table(col, "Trigram", tri)
-            col = write_pretty_table(col, "Search Term", raw)
+            col = write_pretty_table(ws, col, "Monogram", mono)
+            col = write_pretty_table(ws, col, "Bigram", bi)
+            col = write_pretty_table(ws, col, "Trigram", tri)
+            col = write_pretty_table(ws, col, "Search Term", raw)
 
-            ws.set_zoom(110)
+            ws.set_zoom(110)  # no freeze panes per your request
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
-    return StreamingResponse(out, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f"attachment; filename={dl_name}"})
+    return StreamingResponse(
+        out,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename={dl_name}"}
+    )
