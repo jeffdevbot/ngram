@@ -108,6 +108,13 @@ form {
   transform: translateY(-1px);
 }
 
+.btn-primary:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  transform: none;
+  filter: none;
+}
+
 /* --- Footer Logo --- */
 .footer-logo { margin-top: 2rem; }
 .footer-logo img {
@@ -150,26 +157,26 @@ form {
   color: var(--ecomlabs-navy);
 }
 
-/* --- Toast (success) --- */
+/* --- Toast (single definitive style) --- */
 .toast {
   position: fixed;
   left: 50%;
-  transform: translateX(-50%);
-  bottom: 28px;
-  background: #0ea5e9; /* sky-500 */
-  color: white;
-  padding: 0.75rem 1rem;
-  border-radius: 999px;
-  box-shadow: 0 10px 15px -3px rgba(0,0,0,.1), 0 4px 6px -4px rgba(0,0,0,.1);
-  display: none;
+  bottom: 24px;
+  transform: translateX(-50%) translateY(20px);
+  background: #111827; /* dark snackbar */
+  color: #fff;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.95rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: all .25s ease;
+  box-shadow: 0 10px 20px rgba(0,0,0,.15);
+  display: inline-flex;
   align-items: center;
   gap: 10px;
 }
-.toast.show { display: inline-flex; }
-.toast-text { font-weight: 600; }
-.toast-close {
-  background: transparent; color: white; border: 0; font-size: 1.1rem; cursor: pointer;
-}
+.toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
 /* --- Error box --- */
 .error {
@@ -182,7 +189,7 @@ form {
   text-align: left;
 }
 
-/* Text logo to replace the flaky image */
+/* --- Text logo (fallback image) --- */
 .text-logo {
   font-family: var(--font-family);
   font-weight: 700;
@@ -192,27 +199,7 @@ form {
 }
 .text-logo span { color: var(--ecomlabs-blue); }
 
-/* Tiny toast used after the download begins */
-.toast {
-  position: fixed;
-  bottom: 24px;
-  left: 50%;
-  transform: translateX(-50%) translateY(20px);
-  background: #111827;
-  color: #fff;
-  padding: 10px 14px;
-  border-radius: 10px;
-  font-size: 0.95rem;
-  opacity: 0;
-  pointer-events: none;
-  transition: all .25s ease;
-  box-shadow: 0 10px 20px rgba(0,0,0,.15);
-}
-.toast.show {
-  opacity: 1;
-  transform: translateX(-50%) translateY(0);
-}
-
+/* --- Drag & Drop zone --- */
 .drop-zone {
   border: 2px dashed rgba(0,0,0,0.25);
   border-radius: 12px;
@@ -220,27 +207,41 @@ form {
   text-align: center;
   cursor: pointer;
   outline: none;
-  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
   margin-bottom: 16px;
   background: rgba(0,0,0,0.02);
+  min-height: 110px;
+  display: grid;
+  place-items: center;
 }
-.drop-zone:focus {
+.drop-zone:focus-visible {
   box-shadow: 0 0 0 3px rgba(0,120,255,0.25);
 }
 .drop-zone.dragover {
-  border-color: #0077CC;
+  border-color: var(--ecomlabs-blue);
   background: rgba(0,119,204,0.06);
+  transform: scale(0.995);
 }
-.drop-zone .dz-inner strong {
-  font-weight: 700;
-}
-.drop-zone .dz-hint {
-  color: #555;
-}
+.drop-zone .dz-inner strong { font-weight: 700; }
+.drop-zone .dz-hint { color: #555; }
 .drop-zone .dz-types {
   font-size: 12px;
   color: #777;
   margin-top: 6px;
 }
 
+/* --- Reduced motion --- */
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
 
+/* --- Mobile tweaks --- */
+@media (max-width: 420px) {
+  .card { padding: 1.75rem; }
+  header h1 { font-size: 1.65rem; }
+  header p { font-size: 0.95rem; }
+}
