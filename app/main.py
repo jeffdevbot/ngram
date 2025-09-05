@@ -71,25 +71,61 @@ def normalize_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
-    # Excel with metadata header: try header=8 first (row 9), otherwise default
-    if file_name.lower().endswith((".xlsx",".xls")):
-        x = pd.ExcelFile(io.BytesIO(buf))
-        try:
-            df = pd.read_excel(x, x.sheet_names[0], header=8)
-        except Exception:
-            df = pd.read_excel(x, x.sheet_names[0])
+    import io, pandas as pd, re
+
+    # 1) Always read row 9 as the header (0-index -> header=8)
+    if file_name.lower().endswith((".xlsx", ".xls")):
+        df = pd.read_excel(io.BytesIO(buf), sheet_name=0, header=8)
     else:
+        # CSV/TSV fallback (no metadata lines expected, but safe)
         df = pd.read_csv(io.BytesIO(buf))
-    df = normalize_columns(df)
+
+    # 2) Normalize column names: trim, lower, squash spaces
+    def norm(s: str) -> str:
+        return re.sub(r"\s+", " ", str(s).strip().lower())
+
+    colmap = {}
+    for c in df.columns:
+        cl = norm(c)
+        if cl in {"customer search term","query","search term","customer_search_term"}:
+            colmap[c] = "Query"
+        elif cl in {"impression","impressions"}:
+            colmap[c] = "Impression"
+        elif cl in {"click","clicks"}:
+            colmap[c] = "Click"
+        elif "spend" in cl:
+            colmap[c] = "Spend"
+        elif cl in {
+            "order 14d","orders 14d","14 day total orders (#)","14 day total orders (#)",
+            "14 day total orders", "total orders 14d"
+        }:
+            colmap[c] = "Order 14d"
+        elif cl in {
+            "sales 14d","14 day total sales","14 day total sales (cad)","14 day total sales (usd)",
+            "14 day total sales (cad)", "14 day total sales (usd)"
+        }:
+            colmap[c] = "Sales 14d"
+        elif cl in {"campaign name","campaign","campaignname"}:
+            colmap[c] = "Campaign Name"
+
+    df = df.rename(columns=colmap)
+
     needed = ["Query","Impression","Click","Spend","Order 14d","Sales 14d","Campaign Name"]
     missing = [c for c in needed if c not in df.columns]
+
     if missing:
-        raise ValueError(f"Missing columns: {missing}")
+        # Helpful debug: show what columns we DID see (first few) to spot mismatches
+        seen = [str(x) for x in df.columns.tolist()]
+        raise ValueError(f"Missing columns: {missing}. Saw columns: {seen[:12]}")
+
+    # 3) Types and ASIN-only filter
     for c in ["Impression","Click","Spend","Order 14d","Sales 14d"]:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
+
     df["Query"] = df["Query"].astype(str)
-    # Remove ASIN-only queries
+    ASIN_RE = re.compile(r"^[a-z0-9]{10}$", re.I)
     df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
+
     return df[needed]
 
 @app.get("/", response_class=HTMLResponse)
