@@ -153,8 +153,12 @@ def home():
       </header>
 
       <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
-        <!-- Drag & Drop Zone -->
-        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Drop file here or press Enter to choose a file">
+        <!-- Hidden file input (used by click on drop zone) -->
+        <input type="file" id="file-upload" name="file" accept=".xlsx, .xls, .csv" required hidden>
+
+        <!-- Drag & Drop Zone (also opens file dialog on click/Enter/Space) -->
+        <div id="drop-zone" class="drop-zone" role="button" tabindex="0"
+             aria-label="Drop file here or press Enter to choose a file">
           <div class="dz-inner">
             <strong>Drag & drop</strong> your Search Term Report here<br/>
             <span class="dz-hint">or click to choose a file</span>
@@ -162,13 +166,10 @@ def home():
           </div>
         </div>
 
-        <!-- Fallback Choose File -->
-        <div class="file-input-wrapper">
-          <label for="file-upload" class="file-upload-label">Choose File</label>
-          <span id="file-name">No file selected</span>
-          <input type="file" id="file-upload" name="file" accept=".xlsx, .xls, .csv" required hidden>
-        </div>
-        <button type="submit" class="btn-primary">Generate Report</button>
+        <!-- Selected filename -->
+        <div id="file-name" class="file-chosen">No file selected</div>
+
+        <button id="submit-btn" type="submit" class="btn-primary" disabled>Generate Report</button>
       </form>
     </div>
 
@@ -193,20 +194,30 @@ def home():
     const loadingOverlay = document.getElementById('loading-overlay');
     const fileUpload = document.getElementById('file-upload');
     const fileNameDisplay = document.getElementById('file-name');
-    const toast = document.getElementById('toast');
     const dropZone = document.getElementById('drop-zone');
+    const submitBtn = document.getElementById('submit-btn');
+    const toast = document.getElementById('toast');
 
-    fileUpload.addEventListener('change', () => {
-      fileNameDisplay.textContent = fileUpload.files.length ? fileUpload.files[0].name : 'No file selected';
-    });
+    // Enable submit when a file is present
+    function updateUIForFile() {
+      const hasFile = fileUpload.files && fileUpload.files.length > 0;
+      fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
+      submitBtn.disabled = !hasFile;
+    }
 
+    fileUpload.addEventListener('change', updateUIForFile);
+
+    // Show loading overlay on submit (only when a file is selected)
     let submitted = false;
-    uploadForm.addEventListener('submit', () => {
-      if (fileUpload.files.length > 0) {
-        submitted = true;
-        mainContent.style.display = 'none';
-        loadingOverlay.style.display = 'flex';
+    uploadForm.addEventListener('submit', (e) => {
+      if (!fileUpload.files.length) {
+        e.preventDefault();
+        dropZone.focus();
+        return;
       }
+      submitted = true;
+      mainContent.style.display = 'none';
+      loadingOverlay.style.display = 'flex';
     });
 
     window.addEventListener('focus', () => {
@@ -219,11 +230,15 @@ def home():
       }
     });
 
-    // --- Drag & Drop (bound to the drop zone) ---
-    const preventDefaults = (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-    };
+    // --- Drag & Drop ---
+    const allowed = ['.xlsx','.xls','.csv'];
+    const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
+
+    const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
+    // Prevent the browser from opening the file if dropped outside the zone
+    ['dragover','drop'].forEach(evt =>
+      window.addEventListener(evt, preventDefaults, false)
+    );
 
     ['dragenter','dragover','dragleave','drop'].forEach(evt =>
       dropZone.addEventListener(evt, preventDefaults, false)
@@ -233,17 +248,13 @@ def home():
     const unhighlight = () => dropZone.classList.remove('dragover');
 
     dropZone.addEventListener('dragover', (e) => {
-      preventDefaults(e);
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
       highlight();
     });
-    dropZone.addEventListener('dragenter', highlight, false);
+    dropZone.addEventListener('dragenter', highlight);
     ['dragleave','drop','blur'].forEach(evt =>
-      dropZone.addEventListener(evt, unhighlight, false)
+      dropZone.addEventListener(evt, unhighlight)
     );
-
-    const allowed = ['.xlsx','.xls','.csv'];
-    const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
 
     dropZone.addEventListener('click', () => fileUpload.click());
     dropZone.addEventListener('keydown', (e) => {
@@ -254,19 +265,14 @@ def home():
       const dt = e.dataTransfer;
       if (!dt || !dt.files || !dt.files.length) return;
       const f = dt.files[0];
-
       if (!isAllowed(f.name)) {
         alert('Unsupported file type. Please use .xlsx, .xls, or .csv');
         return;
       }
-
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(f);
       fileUpload.files = dataTransfer.files;
-      fileNameDisplay.textContent = f.name;
-
-      // Auto-submit on drop. Remove this line if you prefer manual "Generate Report".
-      uploadForm.requestSubmit();
+      updateUIForFile(); // Do NOT auto-submit; user will click the button
     });
   </script>
 </body>
