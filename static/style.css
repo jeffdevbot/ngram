@@ -181,3 +181,35 @@ form {
   border-radius: var(--radius);
   text-align: left;
 }
+
+/* Text logo to replace the flaky image */
+.text-logo {
+  font-family: var(--font-family);
+  font-weight: 700;
+  font-size: 1.1rem;
+  color: var(--ecomlabs-navy);
+  letter-spacing: 0.2px;
+}
+.text-logo span { color: var(--ecomlabs-blue); }
+
+/* Tiny toast used after the download begins */
+.toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%) translateY(20px);
+  background: #111827;
+  color: #fff;
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.95rem;
+  opacity: 0;
+  pointer-events: none;
+  transition: all .25s ease;
+  box-shadow: 0 10px 20px rgba(0,0,0,.15);
+}
+.toast.show {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
