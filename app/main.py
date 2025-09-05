@@ -138,113 +138,62 @@ def home():
         <p>Upload your Search Term Report to generate an Excel file with Monogram, Bigram, and Trigram analysis for each campaign.</p>
       </header>
 
-      <form id="upload-form">
+      <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
         <div class="file-input-wrapper">
           <label for="file-upload" class="file-upload-label">Choose File</label>
           <span id="file-name">No file selected</span>
-          <input type="file" id="file-upload" name="file" accept=".xlsx,.xls,.csv,.txt" required hidden>
+          <input type="file" id="file-upload" name="file" accept=".xlsx, .xls, .csv" required hidden>
         </div>
         <button type="submit" class="btn-primary">Generate Report</button>
       </form>
-
-      <!-- Success toast -->
-      <div id="toast" class="toast" role="status" aria-live="polite">
-        <span class="toast-text">✅ N-gram workbook generated and downloaded.</span>
-        <button id="toast-close" class="toast-close" aria-label="Dismiss">×</button>
-      </div>
-
-      <!-- Error box -->
-      <div id="error" class="error" role="alert" aria-live="assertive" hidden></div>
     </div>
 
     <footer class="footer-logo">
-      <img src="https://assets-global.website-files.com/65e6416c3629e47229094a3e/65e6416c3629e47229094ac5_ecomlabs-logo-blue-p-500.png" alt="Ecomlabs Logo">
+      <div class="text-logo" aria-label="Ecomlabs">Ecom<span>labs</span></div>
     </footer>
   </main>
 
-  <div id="loading-overlay" aria-hidden="true">
+  <div id="loading-overlay" role="status" aria-live="polite">
     <div class="loader">
-      <div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div><div class="block"></div>
+      <div class="block"></div><div class="block"></div><div class="block"></div>
+      <div class="block"></div><div class="block"></div>
     </div>
-    <p class="loading-text">Analyzing N-grams…</p>
+    <p class="loading-text">Analyzing N-Grams…</p>
   </div>
+
+  <div id="toast" class="toast" aria-live="polite">Download started</div>
 
   <script>
     const uploadForm = document.getElementById('upload-form');
+    const mainContent = document.getElementById('main-content');
     const loadingOverlay = document.getElementById('loading-overlay');
     const fileUpload = document.getElementById('file-upload');
     const fileNameDisplay = document.getElementById('file-name');
     const toast = document.getElementById('toast');
-    const toastClose = document.getElementById('toast-close');
-    const errorBox = document.getElementById('error');
 
     fileUpload.addEventListener('change', () => {
       fileNameDisplay.textContent = fileUpload.files.length ? fileUpload.files[0].name : 'No file selected';
     });
 
-    toastClose.addEventListener('click', () => {
-      toast.classList.remove('show');
+    // Show loader on submit; when the browser download dialog closes and focus returns,
+    // hide the loader and show a quick toast. (This is a nice heuristic that doesn't
+    // require changing the download endpoint.)
+    let submitted = false;
+    uploadForm.addEventListener('submit', () => {
+      if (fileUpload.files.length > 0) {
+        submitted = true;
+        mainContent.style.display = 'none';
+        loadingOverlay.style.display = 'flex';
+      }
     });
 
-    function showLoader(show) {
-      loadingOverlay.style.display = show ? 'flex' : 'none';
-      loadingOverlay.setAttribute('aria-hidden', show ? 'false' : 'true');
-    }
-
-    function showError(msg) {
-      if (!msg) { errorBox.hidden = true; errorBox.textContent=''; return; }
-      errorBox.textContent = msg;
-      errorBox.hidden = false;
-      toast.classList.remove('show');
-    }
-
-    function showSuccess() {
-      showError('');
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 5000);
-    }
-
-    // Submit using fetch + blob to allow success toast and error handling
-    uploadForm.addEventListener('submit', async (e) => {
-      e.preventDefault();
-      if (!fileUpload.files.length) return;
-
-      showError('');
-      showLoader(true);
-
-      try {
-        const fd = new FormData();
-        fd.append('file', fileUpload.files[0]);
-
-        const res = await fetch('/process', { method: 'POST', body: fd });
-        if (!res.ok) {
-          let msg = 'Server error while generating the workbook.';
-          try {
-            const data = await res.json();
-            if (data && data.detail) msg = data.detail;
-          } catch (_) {}
-          throw new Error(msg);
-        }
-
-        const blob = await res.blob();
-        let filename = 'ngrams.xlsx';
-        const cd = res.headers.get('Content-Disposition') || '';
-        const m = cd.match(/filename="?([^"]+)"?/i);
-        if (m && m[1]) filename = m[1];
-
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url; a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        URL.revokeObjectURL(url);
-
-        showSuccess();
-      } catch (err) {
-        showError(err.message || String(err));
-      } finally {
-        showLoader(false);
+    window.addEventListener('focus', () => {
+      if (submitted) {
+        loadingOverlay.style.display = 'none';
+        mainContent.style.display = 'block';
+        toast.classList.add('show');
+        setTimeout(() => toast.classList.remove('show'), 3000);
+        submitted = false;
       }
     });
   </script>
