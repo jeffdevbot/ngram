@@ -5,7 +5,6 @@ from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
 import io, re
-from itertools import chain
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
@@ -21,12 +20,13 @@ app.add_middleware(
 # Serve /static (for style.css)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
-TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
-
+# Health check for Render uptime pings
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
+
+ASIN_RE = re.compile(r"^[a-z0-9]{10}$", re.I)
+TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 
 def clean_query(q: str) -> str:
     q = str(q).strip().lower()
@@ -34,56 +34,40 @@ def clean_query(q: str) -> str:
     q = re.sub(r"\s+", " ", q).strip()
     return q
 
-def build_ngram_fast(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    if df.empty:
-        return pd.DataFrame(columns=[
-            "N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
-            "CTR","CVR","CPC","ACOS","NE/NP","Comments"
-        ])
+def ngrams(tokens, n):
+    return [" ".join(tokens[i:i+n]) for i in range(len(tokens)-n+1)]
 
-    toks = df["Query"].astype(str).map(clean_query).str.split()
-    mask = toks.str.len().fillna(0).astype(int) >= n
-    if not mask.any():
-        return pd.DataFrame(columns=[
-            "N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
-            "CTR","CVR","CPC","ACOS","NE/NP","Comments"
-        ])
-
-    base = df.loc[mask, ["Impression","Click","Spend","Order 14d","Sales 14d"]].reset_index(drop=True)
-    toks_kept = toks[mask].reset_index(drop=True)
-
-    ngram_lists = toks_kept.apply(lambda ts: [" ".join(ts[i:i+n]) for i in range(len(ts)-n+1)])
-    lengths = ngram_lists.map(len).to_numpy()
-
-    from itertools import chain
-    flat_ngrams = list(chain.from_iterable(ngram_lists))
-    reps = np.repeat(np.arange(len(base)), lengths)
-
-    mat = base.to_numpy()[reps]
-    out = pd.DataFrame({
-        "N-gram": flat_ngrams,
-        "Impression": mat[:, 0],
-        "Click":      mat[:, 1],
-        "Spend":      mat[:, 2],
-        "Order 14d":  mat[:, 3],
-        "Sales 14d":  mat[:, 4],
-    })
-
-    g = out.groupby("N-gram", as_index=False).sum(numeric_only=True)
-
-    with np.errstate(divide="ignore", invalid="ignore"):
-        g["CTR"]  = (g["Click"] / g["Impression"]).replace([np.inf, -np.inf], 0).fillna(0)
-        g["CVR"]  = (g["Order 14d"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
-        g["CPC"]  = (g["Spend"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
-        g["ACOS"] = (g["Spend"] / g["Sales 14d"]).replace([np.inf, -np.inf], 0).fillna(0)
-
-    g["NE/NP"]    = ""
-    g["Comments"] = ""
+def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    rows = []
+    for _, r in df.iterrows():
+        toks = clean_query(r["Query"]).split()
+        if len(toks) < n:
+            continue
+        for ng in ngrams(toks, n):
+            rows.append([ng, r["Impression"], r["Click"], r["Spend"], r["Order 14d"], r["Sales 14d"]])
 
     cols = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d","CTR","CVR","CPC","ACOS","NE/NP","Comments"]
-    return g[cols].sort_values(["Sales 14d", "Click"], ascending=[False, False]).reset_index(drop=True)
+    if not rows:
+        # empty but with columns (so headers render)
+        return pd.DataFrame(columns=cols)
+
+    g = pd.DataFrame(rows, columns=cols[:6]).groupby("N-gram", as_index=False).sum(numeric_only=True)
+
+    # KPIs
+    g["CTR"]  = (g["Click"] / g["Impression"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction (e.g., 0.1234)
+    g["CVR"]  = (g["Order 14d"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction
+    g["CPC"]  = (g["Spend"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)              # as number
+    g["ACOS"] = (g["Spend"] / g["Sales 14d"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction
+
+    # Final columns + empty note fields
+    g["NE/NP"] = ""
+    g["Comments"] = ""
+
+    g = g[cols].sort_values(["Sales 14d", "Click"], ascending=[False, False]).reset_index(drop=True)
+    return g
 
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
+    # Most BackView exports: the real header row is row 9 (0-index => header=8)
     if file_name.lower().endswith((".xlsx", ".xls")):
         df = pd.read_excel(io.BytesIO(buf), sheet_name=0, header=8)
     else:
@@ -118,19 +102,20 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
         seen = [str(x) for x in df.columns.tolist()]
         raise ValueError(f"Missing columns: {missing}. Saw columns: {seen[:12]}")
 
+    # Coerce numerics
     for c in ["Impression","Click","Spend","Order 14d","Sales 14d"]:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
 
+    # Remove ASIN-only queries
     df["Query"] = df["Query"].astype(str)
     df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
 
     return df[needed]
 
 def make_unique_sheet_name(name: str, used_lower: set) -> str:
+    """Sanitize, trim to 31 chars, and ensure uniqueness (case-insensitive)."""
     name = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(name))
-    name = re.sub(r'\s+', ' ', name).strip()
-    if not name:
-        name = "Sheet"
+    name = re.sub(r'\s+', ' ', name).strip() or "Sheet"
     base = name[:31]
     cand = base
     i = 2
@@ -225,44 +210,65 @@ def home():
 
 @app.post("/process")
 async def process(file: UploadFile = File(...)):
+    # Parse
     content = await file.read()
     try:
         df = read_backview(file.filename, content)
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Parse error: {e}")
 
+    # Build workbook in-memory
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
         book = writer.book
 
-        # Header/title formats
-        header_fmt  = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
-        grey_fmt    = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
-        title_fmt   = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
-        percent_fmt = book.add_format({"num_format": "0.00%"})
+        # Formats
+        header_fmt   = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
+        grey_hdr_fmt = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
+        title_fmt    = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
+        pct_fmt      = book.add_format({"num_format":"0.00%"})
+        two_dec_fmt  = book.add_format({"num_format":"0.00"})  # for CPC (truncate/round to 2 dp)
 
-        def write_pretty_table(ws, start_col, title, dfx):
+        def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> int:
+            """
+            Writes a titled table. Leaves one empty spacer row between title and headers,
+            and one empty spacer column before the next block.
+            Layout:
+            row 0  -> title
+            row 1  -> blank spacer (NEW)
+            row 2  -> headers
+            row 3+ -> body
+            """
             # Title
             ws.write(0, start_col, title, title_fmt)
-            # Headers
+
+            # Headers at row 2
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
-                fmt = grey_fmt if col in ("NE/NP","Comments") else header_fmt
-                ws.write(1, start_col + j, col, fmt)
-                # Apply % formatting to CTR/CVR/ACOS columns
-                if col in ("CTR","CVR","ACOS"):
-                    ws.set_column(start_col + j, start_col + j, None, percent_fmt)
+                fmt = grey_hdr_fmt if col in ("NE/NP","Comments") else header_fmt
+                ws.write(2, start_col + j, col, fmt)
 
-            # Body
-            for i, row in enumerate(dfx.itertuples(index=False), start=2):
+            # Body starts at row 3
+            for i, row in enumerate(dfx.itertuples(index=False), start=3):
                 for j, val in enumerate(row):
-                    ws.write(i, start_col + j, val)
+                    col_name = cols[j]
+                    # Percent formats for CTR/CVR/ACOS; 2-decimal for CPC
+                    if col_name in ("CTR","CVR","ACOS"):
+                        ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
+                    elif col_name == "CPC":
+                        ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
+                    else:
+                        # Let xlsxwriter pick numeric/text automatically
+                        ws.write(i, start_col + j, val)
+
+            # Return next block start (include one empty spacer column)
             return start_col + len(cols) + 1
 
         used_lower = set()
 
         for camp, sub in df.groupby("Campaign Name"):
             cname = str(camp)
+            # Skip Exact match + Display campaigns
             if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
                 continue
 
@@ -270,9 +276,10 @@ async def process(file: UploadFile = File(...)):
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
 
-            mono = build_ngram_fast(sub, 1)
-            bi   = build_ngram_fast(sub, 2)
-            tri  = build_ngram_fast(sub, 3)
+            # Build tables in order: Monogram → Bigram → Trigram → Search Term
+            mono = build_ngram(sub, 1)
+            bi   = build_ngram(sub, 2)
+            tri  = build_ngram(sub, 3)
             raw  = sub.rename(columns={"Query":"Search Term"})[
                 ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d","Campaign Name"]
             ]
@@ -283,7 +290,7 @@ async def process(file: UploadFile = File(...)):
             col = write_pretty_table(ws, col, "Trigram", tri)
             col = write_pretty_table(ws, col, "Search Term", raw)
 
-            ws.set_zoom(110)
+            ws.set_zoom(110)  # optional comfort
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
