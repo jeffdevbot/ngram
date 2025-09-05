@@ -35,17 +35,12 @@ def clean_query(q: str) -> str:
     return q
 
 def build_ngram_fast(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    """
-    Vectorized n-gram aggregator.
-    Avoids per-row loops; explodes lists and groups in Pandas/NumPy.
-    """
     if df.empty:
         return pd.DataFrame(columns=[
             "N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
             "CTR","CVR","CPC","ACOS","NE/NP","Comments"
         ])
 
-    # Clean & tokenize once
     toks = df["Query"].astype(str).map(clean_query).str.split()
     mask = toks.str.len().fillna(0).astype(int) >= n
     if not mask.any():
@@ -57,18 +52,14 @@ def build_ngram_fast(df: pd.DataFrame, n: int) -> pd.DataFrame:
     base = df.loc[mask, ["Impression","Click","Spend","Order 14d","Sales 14d"]].reset_index(drop=True)
     toks_kept = toks[mask].reset_index(drop=True)
 
-    # Build n-gram lists per row
-    # (list-comprehension is OK here; it's O(tokens) and far faster than iterrows)
     ngram_lists = toks_kept.apply(lambda ts: [" ".join(ts[i:i+n]) for i in range(len(ts)-n+1)])
-
-    # How many n-grams per row
     lengths = ngram_lists.map(len).to_numpy()
 
-    # Flatten n-grams & repeat numeric metrics to match
+    from itertools import chain
     flat_ngrams = list(chain.from_iterable(ngram_lists))
     reps = np.repeat(np.arange(len(base)), lengths)
 
-    mat = base.to_numpy()[reps]  # repeated metrics aligned to each n-gram
+    mat = base.to_numpy()[reps]
     out = pd.DataFrame({
         "N-gram": flat_ngrams,
         "Impression": mat[:, 0],
@@ -80,21 +71,19 @@ def build_ngram_fast(df: pd.DataFrame, n: int) -> pd.DataFrame:
 
     g = out.groupby("N-gram", as_index=False).sum(numeric_only=True)
 
-    # Derived KPIs
     with np.errstate(divide="ignore", invalid="ignore"):
         g["CTR"]  = (g["Click"] / g["Impression"]).replace([np.inf, -np.inf], 0).fillna(0)
         g["CVR"]  = (g["Order 14d"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
         g["CPC"]  = (g["Spend"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
         g["ACOS"] = (g["Spend"] / g["Sales 14d"]).replace([np.inf, -np.inf], 0).fillna(0)
 
-    g["NE/NP"]   = ""
+    g["NE/NP"]    = ""
     g["Comments"] = ""
 
     cols = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d","CTR","CVR","CPC","ACOS","NE/NP","Comments"]
     return g[cols].sort_values(["Sales 14d", "Click"], ascending=[False, False]).reset_index(drop=True)
 
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
-    # Reports often have metadata rows; real header is row 9 (0-index => header=8)
     if file_name.lower().endswith((".xlsx", ".xls")):
         df = pd.read_excel(io.BytesIO(buf), sheet_name=0, header=8)
     else:
@@ -133,16 +122,11 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
 
     df["Query"] = df["Query"].astype(str)
-    # Remove ASIN-only queries
     df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
 
     return df[needed]
 
 def make_unique_sheet_name(name: str, used_lower: set) -> str:
-    """
-    Sanitize, truncate to 31 chars, ensure uniqueness (case-insensitive).
-    Append ' (2)', ' (3)', … if needed within 31 chars.
-    """
     name = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(name))
     name = re.sub(r'\s+', ' ', name).strip()
     if not name:
@@ -252,9 +236,10 @@ async def process(file: UploadFile = File(...)):
         book = writer.book
 
         # Header/title formats
-        header_fmt = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})  # table headers
-        grey_fmt   = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})   # NE/NP & Comments headers
-        title_fmt  = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
+        header_fmt  = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
+        grey_fmt    = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
+        title_fmt   = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
+        percent_fmt = book.add_format({"num_format": "0.00%"})
 
         def write_pretty_table(ws, start_col, title, dfx):
             # Title
@@ -264,18 +249,20 @@ async def process(file: UploadFile = File(...)):
             for j, col in enumerate(cols):
                 fmt = grey_fmt if col in ("NE/NP","Comments") else header_fmt
                 ws.write(1, start_col + j, col, fmt)
+                # Apply % formatting to CTR/CVR/ACOS columns
+                if col in ("CTR","CVR","ACOS"):
+                    ws.set_column(start_col + j, start_col + j, None, percent_fmt)
+
             # Body
             for i, row in enumerate(dfx.itertuples(index=False), start=2):
                 for j, val in enumerate(row):
                     ws.write(i, start_col + j, val)
-            # Next block start (with one empty spacer column)
             return start_col + len(cols) + 1
 
         used_lower = set()
 
         for camp, sub in df.groupby("Campaign Name"):
             cname = str(camp)
-            # Skip Exact & Display per your rule
             if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
                 continue
 
@@ -283,7 +270,6 @@ async def process(file: UploadFile = File(...)):
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
 
-            # Build tables in order: Monogram → Bigram → Trigram → Search Term
             mono = build_ngram_fast(sub, 1)
             bi   = build_ngram_fast(sub, 2)
             tri  = build_ngram_fast(sub, 3)
@@ -297,7 +283,7 @@ async def process(file: UploadFile = File(...)):
             col = write_pretty_table(ws, col, "Trigram", tri)
             col = write_pretty_table(ws, col, "Search Term", raw)
 
-            ws.set_zoom(110)  # no freeze panes (users can set their own)
+            ws.set_zoom(110)
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
