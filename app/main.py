@@ -5,6 +5,7 @@ from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
 import io, re
+from itertools import chain
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
@@ -20,10 +21,9 @@ app.add_middleware(
 # Serve /static (for style.css)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-ASIN_RE = re.compile(r"^[a-z0-9]{10}$", re.I)
+ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
 TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 
-# in app/main.py near the top with other routes
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -34,28 +34,64 @@ def clean_query(q: str) -> str:
     q = re.sub(r"\s+", " ", q).strip()
     return q
 
-def ngrams(tokens, n):
-    return [" ".join(tokens[i:i+n]) for i in range(len(tokens)-n+1)]
+def build_ngram_fast(df: pd.DataFrame, n: int) -> pd.DataFrame:
+    """
+    Vectorized n-gram aggregator.
+    Avoids per-row loops; explodes lists and groups in Pandas/NumPy.
+    """
+    if df.empty:
+        return pd.DataFrame(columns=[
+            "N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
+            "CTR","CVR","CPC","ACOS","NE/NP","Comments"
+        ])
 
-def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    rows = []
-    for _, r in df.iterrows():
-        toks = clean_query(r["Query"]).split()
-        if len(toks) < n:
-            continue
-        for ng in ngrams(toks, n):
-            rows.append([ng, r["Impression"], r["Click"], r["Spend"], r["Order 14d"], r["Sales 14d"]])
-    cols = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d","CTR","CVR","CPC","ACOS","NE/NP","Comments"]
-    if not rows:
-        return pd.DataFrame(columns=cols)
-    g = pd.DataFrame(rows, columns=cols[:6]).groupby("N-gram", as_index=False).sum(numeric_only=True)
-    g["CTR"]  = (g["Click"]/g["Impression"]).replace([np.inf,-np.inf],0).fillna(0)
-    g["CVR"]  = (g["Order 14d"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
-    g["CPC"]  = (g["Spend"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
-    g["ACOS"] = (g["Spend"]/g["Sales 14d"]).replace([np.inf,-np.inf],0).fillna(0)
-    g["NE/NP"] = ""
+    # Clean & tokenize once
+    toks = df["Query"].astype(str).map(clean_query).str.split()
+    mask = toks.str.len().fillna(0).astype(int) >= n
+    if not mask.any():
+        return pd.DataFrame(columns=[
+            "N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
+            "CTR","CVR","CPC","ACOS","NE/NP","Comments"
+        ])
+
+    base = df.loc[mask, ["Impression","Click","Spend","Order 14d","Sales 14d"]].reset_index(drop=True)
+    toks_kept = toks[mask].reset_index(drop=True)
+
+    # Build n-gram lists per row
+    # (list-comprehension is OK here; it's O(tokens) and far faster than iterrows)
+    ngram_lists = toks_kept.apply(lambda ts: [" ".join(ts[i:i+n]) for i in range(len(ts)-n+1)])
+
+    # How many n-grams per row
+    lengths = ngram_lists.map(len).to_numpy()
+
+    # Flatten n-grams & repeat numeric metrics to match
+    flat_ngrams = list(chain.from_iterable(ngram_lists))
+    reps = np.repeat(np.arange(len(base)), lengths)
+
+    mat = base.to_numpy()[reps]  # repeated metrics aligned to each n-gram
+    out = pd.DataFrame({
+        "N-gram": flat_ngrams,
+        "Impression": mat[:, 0],
+        "Click":      mat[:, 1],
+        "Spend":      mat[:, 2],
+        "Order 14d":  mat[:, 3],
+        "Sales 14d":  mat[:, 4],
+    })
+
+    g = out.groupby("N-gram", as_index=False).sum(numeric_only=True)
+
+    # Derived KPIs
+    with np.errstate(divide="ignore", invalid="ignore"):
+        g["CTR"]  = (g["Click"] / g["Impression"]).replace([np.inf, -np.inf], 0).fillna(0)
+        g["CVR"]  = (g["Order 14d"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
+        g["CPC"]  = (g["Spend"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)
+        g["ACOS"] = (g["Spend"] / g["Sales 14d"]).replace([np.inf, -np.inf], 0).fillna(0)
+
+    g["NE/NP"]   = ""
     g["Comments"] = ""
-    return g[cols].sort_values(["Sales 14d","Click"], ascending=[False, False]).reset_index(drop=True)
+
+    cols = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d","CTR","CVR","CPC","ACOS","NE/NP","Comments"]
+    return g[cols].sort_values(["Sales 14d", "Click"], ascending=[False, False]).reset_index(drop=True)
 
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
     # Reports often have metadata rows; real header is row 9 (0-index => header=8)
@@ -180,9 +216,6 @@ def home():
       fileNameDisplay.textContent = fileUpload.files.length ? fileUpload.files[0].name : 'No file selected';
     });
 
-    // Show loader on submit; when the browser download dialog closes and focus returns,
-    // hide the loader and show a quick toast. (This is a nice heuristic that doesn't
-    // require changing the download endpoint.)
     let submitted = false;
     uploadForm.addEventListener('submit', () => {
       if (fileUpload.files.length > 0) {
@@ -251,9 +284,9 @@ async def process(file: UploadFile = File(...)):
             writer.sheets[sheet_name] = ws
 
             # Build tables in order: Monogram → Bigram → Trigram → Search Term
-            mono = build_ngram(sub, 1)
-            bi   = build_ngram(sub, 2)
-            tri  = build_ngram(sub, 3)
+            mono = build_ngram_fast(sub, 1)
+            bi   = build_ngram_fast(sub, 2)
+            tri  = build_ngram_fast(sub, 3)
             raw  = sub.rename(columns={"Query":"Search Term"})[
                 ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d","Campaign Name"]
             ]
