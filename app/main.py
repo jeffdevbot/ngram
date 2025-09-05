@@ -23,6 +23,11 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 ASIN_RE = re.compile(r"^[a-z0-9]{10}$", re.I)
 TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 
+# in app/main.py near the top with other routes
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
 def clean_query(q: str) -> str:
     q = str(q).strip().lower()
     q = TOKEN_RE.sub(" ", q)
