@@ -219,19 +219,25 @@ def home():
       }
     });
 
-    // --- Drag & Drop ---
+    // --- Drag & Drop (bound to the drop zone) ---
     const preventDefaults = (e) => {
       e.preventDefault();
       e.stopPropagation();
     };
+
     ['dragenter','dragover','dragleave','drop'].forEach(evt =>
-      window.addEventListener(evt, preventDefaults, false)
+      dropZone.addEventListener(evt, preventDefaults, false)
     );
+
     const highlight = () => dropZone.classList.add('dragover');
     const unhighlight = () => dropZone.classList.remove('dragover');
-    ['dragenter','dragover'].forEach(evt =>
-      dropZone.addEventListener(evt, highlight, false)
-    );
+
+    dropZone.addEventListener('dragover', (e) => {
+      preventDefaults(e);
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      highlight();
+    });
+    dropZone.addEventListener('dragenter', highlight, false);
     ['dragleave','drop','blur'].forEach(evt =>
       dropZone.addEventListener(evt, unhighlight, false)
     );
@@ -248,21 +254,24 @@ def home():
       const dt = e.dataTransfer;
       if (!dt || !dt.files || !dt.files.length) return;
       const f = dt.files[0];
+
       if (!isAllowed(f.name)) {
         alert('Unsupported file type. Please use .xlsx, .xls, or .csv');
         return;
       }
+
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(f);
       fileUpload.files = dataTransfer.files;
       fileNameDisplay.textContent = f.name;
-      uploadForm.requestSubmit(); // auto-submit on drop
+
+      // Auto-submit on drop. Remove this line if you prefer manual "Generate Report".
+      uploadForm.requestSubmit();
     });
   </script>
 </body>
 </html>
     """
-
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 @app.post("/process")
