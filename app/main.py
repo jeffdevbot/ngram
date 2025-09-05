@@ -8,66 +8,70 @@ import io, re
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
-# CORS (tighten later to your domain)
+# ── CORS (tighten for prod; keep Render URL while testing) ──────────────────────
+ALLOWED_ORIGINS = [
+    "https://ngram.ecomlabs.ca",
+    "https://ecomlabs-ngram.onrender.com",
+]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["POST", "GET", "OPTIONS"],
     allow_headers=["*"],
 )
 
-# Serve /static (for style.css)
+# ── Static & health check ──────────────────────────────────────────────────────
 app.mount("/static", StaticFiles(directory="static"), name="static")
 
-# Health check for Render uptime pings
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
 
-ASIN_RE = re.compile(r"^[a-z0-9]{10}$", re.I)
+# ── Regex helpers ──────────────────────────────────────────────────────────────
+ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
 TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 
-def clean_query(q: str) -> str:
+def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
     q = TOKEN_RE.sub(" ", q)
-    q = re.sub(r"\s+", " ", q).strip()
-    return q
+    return re.sub(r"\s+", " ", q).strip()
 
-def ngrams(tokens, n):
-    return [" ".join(tokens[i:i+n]) for i in range(len(tokens)-n+1)]
-
+# ── Vectorized n-gram builder (no iterrows) ────────────────────────────────────
 def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    rows = []
-    for _, r in df.iterrows():
-        toks = clean_query(r["Query"]).split()
-        if len(toks) < n:
-            continue
-        for ng in ngrams(toks, n):
-            rows.append([ng, r["Impression"], r["Click"], r["Spend"], r["Order 14d"], r["Sales 14d"]])
+    cols_out = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d",
+                "CTR","CVR","CPC","ACOS","NE/NP","Comments"]
+    if df.empty:
+        return pd.DataFrame(columns=cols_out)
 
-    cols = ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d","CTR","CVR","CPC","ACOS","NE/NP","Comments"]
-    if not rows:
-        # empty but with columns (so headers render)
-        return pd.DataFrame(columns=cols)
+    work = df[["Query","Impression","Click","Spend","Order 14d","Sales 14d"]].copy()
+    work["__tokens"] = work["Query"].map(clean_query_str).str.split()
 
-    g = pd.DataFrame(rows, columns=cols[:6]).groupby("N-gram", as_index=False).sum(numeric_only=True)
+    def row_ngrams(tokens):
+        L = len(tokens)
+        if L < n:
+            return []
+        return [" ".join(tokens[i:i+n]) for i in range(L - n + 1)]
 
-    # KPIs
-    g["CTR"]  = (g["Click"] / g["Impression"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction (e.g., 0.1234)
-    g["CVR"]  = (g["Order 14d"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction
-    g["CPC"]  = (g["Spend"] / g["Click"]).replace([np.inf, -np.inf], 0).fillna(0)              # as number
-    g["ACOS"] = (g["Spend"] / g["Sales 14d"]).replace([np.inf, -np.inf], 0).fillna(0)          # as fraction
+    work["N-gram"] = work["__tokens"].apply(row_ngrams)
+    work = work.loc[
+        work["N-gram"].str.len() > 0,
+        ["N-gram","Impression","Click","Spend","Order 14d","Sales 14d"],
+    ]
+    work = work.explode("N-gram", ignore_index=True)
 
-    # Final columns + empty note fields
+    g = work.groupby("N-gram", as_index=False).sum(numeric_only=True)
+    g["CTR"]  = (g["Click"]/g["Impression"]).replace([np.inf,-np.inf],0).fillna(0)
+    g["CVR"]  = (g["Order 14d"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
+    g["CPC"]  = (g["Spend"]/g["Click"]).replace([np.inf,-np.inf],0).fillna(0)
+    g["ACOS"] = (g["Spend"]/g["Sales 14d"]).replace([np.inf,-np.inf],0).fillna(0)
     g["NE/NP"] = ""
     g["Comments"] = ""
+    return g[cols_out].sort_values(["Sales 14d","Click"], ascending=[False, False]).reset_index(drop=True)
 
-    g = g[cols].sort_values(["Sales 14d", "Click"], ascending=[False, False]).reset_index(drop=True)
-    return g
-
+# ── Input parsing ───────────────────────────────────────────────────────────────
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
-    # Most BackView exports: the real header row is row 9 (0-index => header=8)
+    # Reports have metadata rows; real header is row 9 (0-index -> header=8)
     if file_name.lower().endswith((".xlsx", ".xls")):
         df = pd.read_excel(io.BytesIO(buf), sheet_name=0, header=8)
     else:
@@ -102,18 +106,17 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
         seen = [str(x) for x in df.columns.tolist()]
         raise ValueError(f"Missing columns: {missing}. Saw columns: {seen[:12]}")
 
-    # Coerce numerics
     for c in ["Impression","Click","Spend","Order 14d","Sales 14d"]:
         df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
 
-    # Remove ASIN-only queries
     df["Query"] = df["Query"].astype(str)
+    # Remove ASIN-only queries
     df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
 
     return df[needed]
 
 def make_unique_sheet_name(name: str, used_lower: set) -> str:
-    """Sanitize, trim to 31 chars, and ensure uniqueness (case-insensitive)."""
+    """Sanitize, 31-char cap, ensure case-insensitive uniqueness by suffixing."""
     name = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(name))
     name = re.sub(r'\s+', ' ', name).strip() or "Sheet"
     base = name[:31]
@@ -126,6 +129,7 @@ def make_unique_sheet_name(name: str, used_lower: set) -> str:
     used_lower.add(cand.lower())
     return cand
 
+# ── UI ─────────────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 def home():
     return """
@@ -208,6 +212,7 @@ def home():
 </html>
     """
 
+# ── Processing ─────────────────────────────────────────────────────────────────
 @app.post("/process")
 async def process(file: UploadFile = File(...)):
     # Parse
@@ -227,22 +232,21 @@ async def process(file: UploadFile = File(...)):
         grey_hdr_fmt = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
         title_fmt    = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
         pct_fmt      = book.add_format({"num_format":"0.00%"})
-        two_dec_fmt  = book.add_format({"num_format":"0.00"})  # for CPC (truncate/round to 2 dp)
+        two_dec_fmt  = book.add_format({"num_format":"0.00"})  # CPC to 2 dp
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> int:
             """
-            Writes a titled table. Leaves one empty spacer row between title and headers,
+            Writes a titled table. Leaves one empty spacer row under title,
             and one empty spacer column before the next block.
+
             Layout:
-            row 0  -> title
-            row 1  -> blank spacer (NEW)
-            row 2  -> headers
-            row 3+ -> body
+              row 0 -> title
+              row 1 -> blank spacer
+              row 2 -> headers
+              row 3+-> data
             """
-            # Title
             ws.write(0, start_col, title, title_fmt)
 
-            # Headers at row 2
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
                 fmt = grey_hdr_fmt if col in ("NE/NP","Comments") else header_fmt
@@ -252,16 +256,14 @@ async def process(file: UploadFile = File(...)):
             for i, row in enumerate(dfx.itertuples(index=False), start=3):
                 for j, val in enumerate(row):
                     col_name = cols[j]
-                    # Percent formats for CTR/CVR/ACOS; 2-decimal for CPC
                     if col_name in ("CTR","CVR","ACOS"):
                         ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
                     elif col_name == "CPC":
                         ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
                     else:
-                        # Let xlsxwriter pick numeric/text automatically
                         ws.write(i, start_col + j, val)
 
-            # Return next block start (include one empty spacer column)
+            # spacer column between tables
             return start_col + len(cols) + 1
 
         used_lower = set()
@@ -290,7 +292,7 @@ async def process(file: UploadFile = File(...)):
             col = write_pretty_table(ws, col, "Trigram", tri)
             col = write_pretty_table(ws, col, "Search Term", raw)
 
-            ws.set_zoom(110)  # optional comfort
+            ws.set_zoom(110)  # comfort; users can adjust as needed
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
