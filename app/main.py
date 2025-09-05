@@ -153,6 +153,16 @@ def home():
       </header>
 
       <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
+        <!-- Drag & Drop Zone -->
+        <div id="drop-zone" class="drop-zone" role="button" tabindex="0" aria-label="Drop file here or press Enter to choose a file">
+          <div class="dz-inner">
+            <strong>Drag & drop</strong> your Search Term Report here<br/>
+            <span class="dz-hint">or click to choose a file</span>
+            <div class="dz-types">(.xlsx, .xls, .csv)</div>
+          </div>
+        </div>
+
+        <!-- Fallback Choose File -->
         <div class="file-input-wrapper">
           <label for="file-upload" class="file-upload-label">Choose File</label>
           <span id="file-name">No file selected</span>
@@ -184,6 +194,7 @@ def home():
     const fileUpload = document.getElementById('file-upload');
     const fileNameDisplay = document.getElementById('file-name');
     const toast = document.getElementById('toast');
+    const dropZone = document.getElementById('drop-zone');
 
     fileUpload.addEventListener('change', () => {
       fileNameDisplay.textContent = fileUpload.files.length ? fileUpload.files[0].name : 'No file selected';
@@ -207,10 +218,51 @@ def home():
         submitted = false;
       }
     });
+
+    // --- Drag & Drop ---
+    const preventDefaults = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    ['dragenter','dragover','dragleave','drop'].forEach(evt =>
+      window.addEventListener(evt, preventDefaults, false)
+    );
+    const highlight = () => dropZone.classList.add('dragover');
+    const unhighlight = () => dropZone.classList.remove('dragover');
+    ['dragenter','dragover'].forEach(evt =>
+      dropZone.addEventListener(evt, highlight, false)
+    );
+    ['dragleave','drop','blur'].forEach(evt =>
+      dropZone.addEventListener(evt, unhighlight, false)
+    );
+
+    const allowed = ['.xlsx','.xls','.csv'];
+    const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
+
+    dropZone.addEventListener('click', () => fileUpload.click());
+    dropZone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') fileUpload.click();
+    });
+
+    dropZone.addEventListener('drop', (e) => {
+      const dt = e.dataTransfer;
+      if (!dt || !dt.files || !dt.files.length) return;
+      const f = dt.files[0];
+      if (!isAllowed(f.name)) {
+        alert('Unsupported file type. Please use .xlsx, .xls, or .csv');
+        return;
+      }
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(f);
+      fileUpload.files = dataTransfer.files;
+      fileNameDisplay.textContent = f.name;
+      uploadForm.requestSubmit(); // auto-submit on drop
+    });
   </script>
 </body>
 </html>
     """
+
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 @app.post("/process")
