@@ -349,9 +349,13 @@ async def process(file: UploadFile = File(...)):
             mono = build_ngram(sub, 1)
             bi   = build_ngram(sub, 2)
             tri  = build_ngram(sub, 3)
-            raw  = sub.rename(columns={"Query":"Search Term"})[
-                ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d","Campaign Name"]
-            ]
+
+            # Search Term table: remove "Campaign Name"; add NE/NP + Comments
+            raw = sub.rename(columns={"Query": "Search Term"})[
+                ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d"]
+            ].copy()
+            raw["NE/NP"] = ""
+            raw["Comments"] = ""
 
             col = 0
             col = write_pretty_table(ws, col, "Monogram", mono)
