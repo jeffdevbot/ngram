@@ -6,9 +6,11 @@ import pandas as pd
 import numpy as np
 import io, re
 
+APP_VERSION = "2025-09-25-ngram-ne-np-formulas"
+
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
-# ── CORS (tighten for prod; keep Render URL while testing) ──────────────────────
+# ── CORS ───────────────────────────────────────────────────────────────────────
 ALLOWED_ORIGINS = [
     "https://ngram.ecomlabs.ca",
     "https://ecomlabs-ngram.onrender.com",
@@ -26,7 +28,7 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 
 @app.get("/healthz")
 def healthz():
-    return {"ok": True}
+    return {"ok": True, "version": APP_VERSION}
 
 # ── Regex helpers ──────────────────────────────────────────────────────────────
 ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
@@ -153,10 +155,7 @@ def home():
       </header>
 
       <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
-        <!-- Hidden file input (used by click on drop zone) -->
         <input type="file" id="file-upload" name="file" accept=".xlsx, .xls, .csv" required hidden>
-
-        <!-- Drag & Drop Zone (also opens file dialog on click/Enter/Space) -->
         <div id="drop-zone" class="drop-zone" role="button" tabindex="0"
              aria-label="Drop file here or press Enter to choose a file">
           <div class="dz-inner">
@@ -165,10 +164,7 @@ def home():
             <div class="dz-types">(.xlsx, .xls, .csv)</div>
           </div>
         </div>
-
-        <!-- Selected filename -->
         <div id="file-name" class="file-chosen">No file selected</div>
-
         <button id="submit-btn" type="submit" class="btn-primary" disabled>Generate Report</button>
       </form>
     </div>
@@ -198,21 +194,17 @@ def home():
     const submitBtn = document.getElementById('submit-btn');
     const toast = document.getElementById('toast');
 
-    // Enable submit when a file is present
     function updateUIForFile() {
       const hasFile = fileUpload.files && fileUpload.files.length > 0;
       fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
       submitBtn.disabled = !hasFile;
     }
-
     fileUpload.addEventListener('change', updateUIForFile);
 
-    // Show loading overlay on submit (only when a file is selected)
     let submitted = false;
     uploadForm.addEventListener('submit', (e) => {
       if (!fileUpload.files.length) {
         e.preventDefault();
-        dropZone.focus();
         return;
       }
       submitted = true;
@@ -230,49 +222,33 @@ def home():
       }
     });
 
-    // --- Drag & Drop ---
     const allowed = ['.xlsx','.xls','.csv'];
     const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
-
     const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
-    // Prevent the browser from opening the file if dropped outside the zone
-    ['dragover','drop'].forEach(evt =>
-      window.addEventListener(evt, preventDefaults, false)
-    );
 
-    ['dragenter','dragover','dragleave','drop'].forEach(evt =>
-      dropZone.addEventListener(evt, preventDefaults, false)
-    );
+    ['dragover','drop'].forEach(evt => window.addEventListener(evt, preventDefaults, false));
+    ['dragenter','dragover','dragleave','drop'].forEach(evt => document.getElementById('drop-zone').addEventListener(evt, preventDefaults, false));
 
+    const dropZone = document.getElementById('drop-zone');
     const highlight = () => dropZone.classList.add('dragover');
     const unhighlight = () => dropZone.classList.remove('dragover');
 
-    dropZone.addEventListener('dragover', (e) => {
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
-      highlight();
-    });
+    dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; highlight(); });
     dropZone.addEventListener('dragenter', highlight);
-    ['dragleave','drop','blur'].forEach(evt =>
-      dropZone.addEventListener(evt, unhighlight)
-    );
+    ['dragleave','drop','blur'].forEach(evt => dropZone.addEventListener(evt, unhighlight));
 
     dropZone.addEventListener('click', () => fileUpload.click());
-    dropZone.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') fileUpload.click();
-    });
+    dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileUpload.click(); });
 
     dropZone.addEventListener('drop', (e) => {
       const dt = e.dataTransfer;
       if (!dt || !dt.files || !dt.files.length) return;
       const f = dt.files[0];
-      if (!isAllowed(f.name)) {
-        alert('Unsupported file type. Please use .xlsx, .xls, or .csv');
-        return;
-      }
+      if (!isAllowed(f.name)) { alert('Unsupported file type. Please use .xlsx, .xls, or .csv'); return; }
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(f);
       fileUpload.files = dataTransfer.files;
-      updateUIForFile(); // Do NOT auto-submit; user will click the button
+      updateUIForFile();
     });
   </script>
 </body>
@@ -300,6 +276,7 @@ async def process(file: UploadFile = File(...)):
         title_fmt    = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
         pct_fmt      = book.add_format({"num_format":"0.00%"})
         two_dec_fmt  = book.add_format({"num_format":"0.00"})  # CPC to 2 dp
+        bold_fmt     = book.add_format({"bold": True})
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> int:
             """
@@ -358,17 +335,54 @@ async def process(file: UploadFile = File(...)):
             raw["Comments"] = ""
 
             col = 0
-            col = write_pretty_table(ws, col, "Monogram", mono)
-            col = write_pretty_table(ws, col, "Bigram", bi)
-            col = write_pretty_table(ws, col, "Trigram", tri)
+            # Write main tables
+            col = write_pretty_table(ws, col, "Monogram", mono)  # start 0 → A
+            mono_start_col = 0
+
+            col = write_pretty_table(ws, col, "Bigram", bi)      # start 13 → N
+            bigram_start_col = 13
+
+            col = write_pretty_table(ws, col, "Trigram", tri)    # start 26 → AA
+            trigram_start_col = 26
+
             col = write_pretty_table(ws, col, "Search Term", raw)
 
-            # After Search Term table, leave one blank column and add headings
-            spacer_col = col + 1
-            bold_fmt = book.add_format({"bold": True})
-            ws.write(2, spacer_col, "Monogram", bold_fmt)
-            ws.write(2, spacer_col + 1, "Bigram", bold_fmt)
-            ws.write(2, spacer_col + 2, "Trigram", bold_fmt)
+            # After Search Term table, leave one blank column, then bold headings
+            placeholder_start = col + 1  # one spacer column
+            ws.write(2, placeholder_start + 0, "Monogram", bold_fmt)  # AX
+            ws.write(2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
+            ws.write(2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
+
+            # ── Add NE/NP MATCH formulas for each n-gram table ─────────────────
+            # Helper to convert (0-index) column number to Excel letter(s)
+            def col_letter(idx: int) -> str:
+                name = ""
+                idx += 1
+                while idx > 0:
+                    idx, rem = divmod(idx - 1, 26)
+                    name = chr(65 + rem) + name
+                return name
+
+            # Monogram: NE/NP column K; key in column A; lookup column AX
+            mono_rows = len(mono)
+            for r in range(mono_rows):
+                excel_row = 4 + r  # first data row is row 4 in Excel
+                formula = f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")'
+                ws.write_formula(3 + r, mono_start_col + 10, formula)
+
+            # Bigram: NE/NP column X; key in column N; lookup column AY
+            bi_rows = len(bi)
+            for r in range(bi_rows):
+                excel_row = 4 + r
+                formula = f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")'
+                ws.write_formula(3 + r, bigram_start_col + 10, formula)
+
+            # Trigram: NE/NP column AK; key in column AA; lookup column AZ
+            tri_rows = len(tri)
+            for r in range(tri_rows):
+                excel_row = 4 + r
+                formula = f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")'
+                ws.write_formula(3 + r, trigram_start_col + 10, formula)
 
             ws.set_zoom(110)  # comfort; users can adjust as needed
 
