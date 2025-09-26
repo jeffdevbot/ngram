@@ -363,6 +363,13 @@ async def process(file: UploadFile = File(...)):
             col = write_pretty_table(ws, col, "Trigram", tri)
             col = write_pretty_table(ws, col, "Search Term", raw)
 
+            # After Search Term table, leave one blank column and add headings
+            spacer_col = col + 1
+            bold_fmt = book.add_format({"bold": True})
+            ws.write(2, spacer_col, "Monogram", bold_fmt)
+            ws.write(2, spacer_col + 1, "Bigram", bold_fmt)
+            ws.write(2, spacer_col + 2, "Trigram", bold_fmt)
+
             ws.set_zoom(110)  # comfort; users can adjust as needed
 
     out.seek(0)
