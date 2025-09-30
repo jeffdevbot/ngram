@@ -184,73 +184,78 @@ def home():
 
   <div id="toast" class="toast" aria-live="polite">Download started</div>
 
-  <script>
-    const uploadForm = document.getElementById('upload-form');
-    const mainContent = document.getElementById('main-content');
-    const loadingOverlay = document.getElementById('loading-overlay');
-    const fileUpload = document.getElementById('file-upload');
-    const fileNameDisplay = document.getElementById('file-name');
-    const dropZone = document.getElementById('drop-zone');
-    const submitBtn = document.getElementById('submit-btn');
-    const toast = document.getElementById('toast');
+ <script>
+  const uploadForm     = document.getElementById('upload-form');
+  const mainContent    = document.getElementById('main-content');
+  const loadingOverlay = document.getElementById('loading-overlay');
+  const fileUpload     = document.getElementById('file-upload');
+  const fileNameDisplay= document.getElementById('file-name');
+  const dropZone       = document.getElementById('drop-zone'); // defined once
+  const submitBtn      = document.getElementById('submit-btn');
+  const toast          = document.getElementById('toast');
 
-    function updateUIForFile() {
-      const hasFile = fileUpload.files && fileUpload.files.length > 0;
-      fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
-      submitBtn.disabled = !hasFile;
+  function updateUIForFile() {
+    const hasFile = fileUpload.files && fileUpload.files.length > 0;
+    fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
+    submitBtn.disabled = !hasFile;
+  }
+  fileUpload.addEventListener('change', updateUIForFile);
+
+  let submitted = false;
+  uploadForm.addEventListener('submit', (e) => {
+    if (!fileUpload.files.length) { e.preventDefault(); return; }
+    submitted = true;
+    mainContent.style.display = 'none';
+    loadingOverlay.style.display = 'flex';
+  });
+
+  window.addEventListener('focus', () => {
+    if (submitted) {
+      loadingOverlay.style.display = 'none';
+      mainContent.style.display = 'block';
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 3000);
+      submitted = false;
     }
-    fileUpload.addEventListener('change', updateUIForFile);
+  });
 
-    let submitted = false;
-    uploadForm.addEventListener('submit', (e) => {
-      if (!fileUpload.files.length) {
-        e.preventDefault();
-        return;
-      }
-      submitted = true;
-      mainContent.style.display = 'none';
-      loadingOverlay.style.display = 'flex';
-    });
+  const allowed = ['.xlsx','.xls','.csv'];
+  const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
+  const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
 
-    window.addEventListener('focus', () => {
-      if (submitted) {
-        loadingOverlay.style.display = 'none';
-        mainContent.style.display = 'block';
-        toast.classList.add('show');
-        setTimeout(() => toast.classList.remove('show'), 3000);
-        submitted = false;
-      }
-    });
+  // Prevent browser from opening files on drop
+  ['dragover','drop'].forEach(evt => window.addEventListener(evt, preventDefaults, false));
+  ['dragenter','dragover','dragleave','drop'].forEach(evt => dropZone.addEventListener(evt, preventDefaults, false));
 
-    const allowed = ['.xlsx','.xls','.csv'];
-    const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
-    const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
+  const highlight   = () => dropZone.classList.add('dragover');
+  const unhighlight = () => dropZone.classList.remove('dragover');
 
-    ['dragover','drop'].forEach(evt => window.addEventListener(evt, preventDefaults, false));
-    ['dragenter','dragover','dragleave','drop'].forEach(evt => document.getElementById('drop-zone').addEventListener(evt, preventDefaults, false));
+  dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; highlight(); });
+  dropZone.addEventListener('dragenter', highlight);
+  ['dragleave','drop','blur'].forEach(evt => dropZone.addEventListener(evt, unhighlight));
 
-    const dropZone = document.getElementById('drop-zone');
-    const highlight = () => dropZone.classList.add('dragover');
-    const unhighlight = () => dropZone.classList.remove('dragover');
+  dropZone.addEventListener('click', () => fileUpload.click());
+  dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileUpload.click(); });
 
-    dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; highlight(); });
-    dropZone.addEventListener('dragenter', highlight);
-    ['dragleave','drop','blur'].forEach(evt => dropZone.addEventListener(evt, unhighlight));
+  dropZone.addEventListener('drop', (e) => {
+    const dt = e.dataTransfer;
+    if (!dt || !dt.files || !dt.files.length) return;
+    const f = dt.files[0];
+    if (!isAllowed(f.name)) { alert('Unsupported file type. Please use .xlsx, .xls, or .csv'); return; }
 
-    dropZone.addEventListener('click', () => fileUpload.click());
-    dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileUpload.click(); });
-
-    dropZone.addEventListener('drop', (e) => {
-      const dt = e.dataTransfer;
-      if (!dt || !dt.files || !dt.files.length) return;
-      const f = dt.files[0];
-      if (!isAllowed(f.name)) { alert('Unsupported file type. Please use .xlsx, .xls, or .csv'); return; }
+    // Assign dropped file to the hidden input
+    try {
       const dataTransfer = new DataTransfer();
       dataTransfer.items.add(f);
       fileUpload.files = dataTransfer.files;
-      updateUIForFile();
-    });
-  </script>
+    } catch {
+      // Older Safari without DataTransfer constructor
+      fileNameDisplay.textContent = f.name;
+    }
+    updateUIForFile();
+  });
+</script>
+
 </body>
 </html>
     """
