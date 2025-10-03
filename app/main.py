@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 import io, re
 
-APP_VERSION = "2025-10-02-campaign-banner"
+APP_VERSION = "2025-10-03-currency-sanitize"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
@@ -38,6 +38,23 @@ def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
     q = TOKEN_RE.sub(" ", q)
     return re.sub(r"\s+", " ", q).strip()
+
+# ── Numeric sanitizer (currency/format agnostic, dot-decimal only) ────────────
+NUMERIC_COLS = ["Impression","Click","Spend","Order 14d","Sales 14d"]
+
+def clean_numeric(col: pd.Series) -> pd.Series:
+    s = col.astype(str)
+
+    # Convert (1,234.56) or (C$12.00) to negative: -(1,234.56)
+    s = s.str.replace(r"\(([^)]*)\)", r"-\1", regex=True)
+
+    # Remove spaces and commas (thousands separators)
+    s = s.str.replace(",", "", regex=False).str.replace(" ", "", regex=False)
+
+    # Keep only digits, dot, and minus; drops any currency letters/symbols (€, £, $, C, CA, etc.)
+    s = s.str.replace(r"[^\d\.\-]", "", regex=True)
+
+    return pd.to_numeric(s, errors="coerce").fillna(0.0)
 
 # ── Vectorized n-gram builder (no iterrows) ────────────────────────────────────
 def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
@@ -108,8 +125,9 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
         seen = [str(x) for x in df.columns.tolist()]
         raise ValueError(f"Missing columns: {missing}. Saw columns: {seen[:12]}")
 
-    for c in ["Impression","Click","Spend","Order 14d","Sales 14d"]:
-        df[c] = pd.to_numeric(df[c], errors="coerce").fillna(0)
+    # Sanitize numeric fields (handles C$, €, £, $, parentheses, commas)
+    for c in NUMERIC_COLS:
+        df[c] = clean_numeric(df[c])
 
     df["Query"] = df["Query"].astype(str)
     # Remove ASIN-only queries
@@ -287,19 +305,6 @@ async def process(file: UploadFile = File(...)):
         wrap_fmt     = book.add_format({"text_wrap": True})
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
-            """
-            Writes a titled table starting at START_ROW. Leaves one empty spacer row
-            under the title, and one empty spacer column before the next block.
-
-            Layout (0-based row indexes):
-              START_ROW + 0 -> title
-              START_ROW + 1 -> blank spacer
-              START_ROW + 2 -> headers
-              START_ROW + 3+-> data
-
-            Returns:
-              next_start_col, data_first_excel_row (1-based row number of first data row)
-            """
             ws.write(START_ROW + 0, start_col, title, title_fmt)
 
             cols = list(dfx.columns)
@@ -333,66 +338,65 @@ async def process(file: UploadFile = File(...)):
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
 
-            # Top-of-sheet campaign info (room created by START_ROW shift)
+            # Top-of-sheet campaign info
             ws.write(0, 0, "Campaign:", bold_fmt)  # A1
             ws.write(0, 1, cname, wrap_fmt)        # B1
-            ws.set_row(0, 24)                      # give B1 a little height
-            ws.set_column(1, 1, 60)                # widen column B to show long names
+            ws.set_row(0, 24)
+            ws.set_column(1, 1, 60)
 
             # Build tables in order: Monogram → Bigram → Trigram → Search Term
             mono = build_ngram(sub, 1)
             bi   = build_ngram(sub, 2)
             tri  = build_ngram(sub, 3)
 
-            # Search Term table: remove "Campaign Name"; add NE/NP + Comments
+            # Search Term table
             raw = sub.rename(columns={"Query": "Search Term"})[
                 ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d"]
             ].copy()
             raw["NE/NP"] = ""
             raw["Comments"] = ""
 
-            # Write main tables (shifted down by START_ROW)
+            # Write main tables
             col = 0
-            col, mono_first_row = write_pretty_table(ws, col, "Monogram", mono)  # start 0 → A
+            col, mono_first_row = write_pretty_table(ws, col, "Monogram", mono)  # A
             mono_start_col = 0
 
-            col, bi_first_row = write_pretty_table(ws, col, "Bigram", bi)        # start 13 → N
+            col, bi_first_row = write_pretty_table(ws, col, "Bigram", bi)        # N (13)
             bigram_start_col = 13
 
-            col, tri_first_row = write_pretty_table(ws, col, "Trigram", tri)     # start 26 → AA
+            col, tri_first_row = write_pretty_table(ws, col, "Trigram", tri)     # AA (26)
             trigram_start_col = 26
 
             col, _ = write_pretty_table(ws, col, "Search Term", raw)
 
-            # After Search Term table, leave one blank column, then bold headings
-            placeholder_start = col + 1  # one spacer column
-            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)  # AX header row
+            # Placeholder headers for lookup columns
+            placeholder_start = col + 1
+            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)  # AX
             ws.write(START_ROW + 2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
             ws.write(START_ROW + 2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
 
-            # ── Add NE/NP MATCH formulas for each n-gram table ─────────────────
-            # With START_ROW = 2, first data row is Excel row 6 (since headers at START_ROW+2).
+            # ── NE/NP MATCH formulas ───────────────────────────────────────────
             first_data_excel_row = START_ROW + 4
 
-            # Monogram: NE/NP column K; key in column A; lookup column AX
+            # Monogram: NE/NP column K; key A; lookup AX
             for r in range(len(mono)):
                 excel_row = first_data_excel_row + r
-                formula = f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")'
-                ws.write_formula((START_ROW + 3) + r, mono_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, mono_start_col + 10,
+                                 f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")')
 
-            # Bigram: NE/NP column X; key in column N; lookup column AY
+            # Bigram: NE/NP column X; key N; lookup AY
             for r in range(len(bi)):
                 excel_row = first_data_excel_row + r
-                formula = f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")'
-                ws.write_formula((START_ROW + 3) + r, bigram_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, bigram_start_col + 10,
+                                 f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")')
 
-            # Trigram: NE/NP column AK; key in column AA; lookup column AZ
+            # Trigram: NE/NP column AK; key AA; lookup AZ
             for r in range(len(tri)):
                 excel_row = first_data_excel_row + r
-                formula = f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")'
-                ws.write_formula((START_ROW + 3) + r, trigram_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, trigram_start_col + 10,
+                                 f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")')
 
-            ws.set_zoom(110)  # comfort; users can adjust as needed
+            ws.set_zoom(110)
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
