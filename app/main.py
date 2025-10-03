@@ -6,7 +6,7 @@ import pandas as pd
 import numpy as np
 import io, re
 
-APP_VERSION = "2025-09-25-ngram-ne-np-formulas"
+APP_VERSION = "2025-10-02-campaign-banner"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
@@ -190,7 +190,7 @@ def home():
   const loadingOverlay = document.getElementById('loading-overlay');
   const fileUpload     = document.getElementById('file-upload');
   const fileNameDisplay= document.getElementById('file-name');
-  const dropZone       = document.getElementById('drop-zone'); // defined once
+  const dropZone       = document.getElementById('drop-zone');
   const submitBtn      = document.getElementById('submit-btn');
   const toast          = document.getElementById('toast');
 
@@ -261,6 +261,8 @@ def home():
     """
 
 # ── Processing ─────────────────────────────────────────────────────────────────
+START_ROW = 2  # shift all tables down by 2 rows
+
 @app.post("/process")
 async def process(file: UploadFile = File(...)):
     # Parse
@@ -282,27 +284,31 @@ async def process(file: UploadFile = File(...)):
         pct_fmt      = book.add_format({"num_format":"0.00%"})
         two_dec_fmt  = book.add_format({"num_format":"0.00"})  # CPC to 2 dp
         bold_fmt     = book.add_format({"bold": True})
+        wrap_fmt     = book.add_format({"text_wrap": True})
 
-        def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> int:
+        def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
             """
-            Writes a titled table. Leaves one empty spacer row under title,
-            and one empty spacer column before the next block.
+            Writes a titled table starting at START_ROW. Leaves one empty spacer row
+            under the title, and one empty spacer column before the next block.
 
-            Layout:
-              row 0 -> title
-              row 1 -> blank spacer
-              row 2 -> headers
-              row 3+-> data
+            Layout (0-based row indexes):
+              START_ROW + 0 -> title
+              START_ROW + 1 -> blank spacer
+              START_ROW + 2 -> headers
+              START_ROW + 3+-> data
+
+            Returns:
+              next_start_col, data_first_excel_row (1-based row number of first data row)
             """
-            ws.write(0, start_col, title, title_fmt)
+            ws.write(START_ROW + 0, start_col, title, title_fmt)
 
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
                 fmt = grey_hdr_fmt if col in ("NE/NP","Comments") else header_fmt
-                ws.write(2, start_col + j, col, fmt)
+                ws.write(START_ROW + 2, start_col + j, col, fmt)
 
-            # Body starts at row 3
-            for i, row in enumerate(dfx.itertuples(index=False), start=3):
+            # Body starts at START_ROW + 3
+            for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
                 for j, val in enumerate(row):
                     col_name = cols[j]
                     if col_name in ("CTR","CVR","ACOS"):
@@ -312,8 +318,8 @@ async def process(file: UploadFile = File(...)):
                     else:
                         ws.write(i, start_col + j, val)
 
-            # spacer column between tables
-            return start_col + len(cols) + 1
+            data_first_excel_row = (START_ROW + 3) + 1  # zero-based -> Excel row number
+            return start_col + len(cols) + 1, data_first_excel_row
 
         used_lower = set()
 
@@ -327,6 +333,12 @@ async def process(file: UploadFile = File(...)):
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
 
+            # Top-of-sheet campaign info (room created by START_ROW shift)
+            ws.write(0, 0, "Campaign:", bold_fmt)  # A1
+            ws.write(1, 1, cname, wrap_fmt)        # B2
+            ws.set_row(1, 24)                      # give B2 a little height
+            ws.set_column(1, 1, 60)                # widen column B to show long names
+
             # Build tables in order: Monogram → Bigram → Trigram → Search Term
             mono = build_ngram(sub, 1)
             bi   = build_ngram(sub, 2)
@@ -339,55 +351,46 @@ async def process(file: UploadFile = File(...)):
             raw["NE/NP"] = ""
             raw["Comments"] = ""
 
+            # Write main tables (shifted down by START_ROW)
             col = 0
-            # Write main tables
-            col = write_pretty_table(ws, col, "Monogram", mono)  # start 0 → A
+            col, mono_first_row = write_pretty_table(ws, col, "Monogram", mono)  # start 0 → A
             mono_start_col = 0
 
-            col = write_pretty_table(ws, col, "Bigram", bi)      # start 13 → N
+            col, bi_first_row = write_pretty_table(ws, col, "Bigram", bi)        # start 13 → N
             bigram_start_col = 13
 
-            col = write_pretty_table(ws, col, "Trigram", tri)    # start 26 → AA
+            col, tri_first_row = write_pretty_table(ws, col, "Trigram", tri)     # start 26 → AA
             trigram_start_col = 26
 
-            col = write_pretty_table(ws, col, "Search Term", raw)
+            col, _ = write_pretty_table(ws, col, "Search Term", raw)
 
             # After Search Term table, leave one blank column, then bold headings
             placeholder_start = col + 1  # one spacer column
-            ws.write(2, placeholder_start + 0, "Monogram", bold_fmt)  # AX
-            ws.write(2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
-            ws.write(2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
+            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)  # AX header row
+            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
+            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
 
             # ── Add NE/NP MATCH formulas for each n-gram table ─────────────────
-            # Helper to convert (0-index) column number to Excel letter(s)
-            def col_letter(idx: int) -> str:
-                name = ""
-                idx += 1
-                while idx > 0:
-                    idx, rem = divmod(idx - 1, 26)
-                    name = chr(65 + rem) + name
-                return name
+            # With START_ROW = 2, first data row is Excel row 6 (since headers at START_ROW+2).
+            first_data_excel_row = START_ROW + 4
 
             # Monogram: NE/NP column K; key in column A; lookup column AX
-            mono_rows = len(mono)
-            for r in range(mono_rows):
-                excel_row = 4 + r  # first data row is row 4 in Excel
+            for r in range(len(mono)):
+                excel_row = first_data_excel_row + r
                 formula = f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")'
-                ws.write_formula(3 + r, mono_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, mono_start_col + 10, formula)
 
             # Bigram: NE/NP column X; key in column N; lookup column AY
-            bi_rows = len(bi)
-            for r in range(bi_rows):
-                excel_row = 4 + r
+            for r in range(len(bi)):
+                excel_row = first_data_excel_row + r
                 formula = f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")'
-                ws.write_formula(3 + r, bigram_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, bigram_start_col + 10, formula)
 
             # Trigram: NE/NP column AK; key in column AA; lookup column AZ
-            tri_rows = len(tri)
-            for r in range(tri_rows):
-                excel_row = 4 + r
+            for r in range(len(tri)):
+                excel_row = first_data_excel_row + r
                 formula = f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")'
-                ws.write_formula(3 + r, trigram_start_col + 10, formula)
+                ws.write_formula((START_ROW + 3) + r, trigram_start_col + 10, formula)
 
             ws.set_zoom(110)  # comfort; users can adjust as needed
 
