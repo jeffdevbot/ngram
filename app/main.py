@@ -335,8 +335,8 @@ async def process(file: UploadFile = File(...)):
 
             # Top-of-sheet campaign info (room created by START_ROW shift)
             ws.write(0, 0, "Campaign:", bold_fmt)  # A1
-            ws.write(1, 1, cname, wrap_fmt)        # B2
-            ws.set_row(1, 24)                      # give B2 a little height
+            ws.write(0, 1, cname, wrap_fmt)        # B1
+            ws.set_row(0, 24)                      # give B1 a little height
             ws.set_column(1, 1, 60)                # widen column B to show long names
 
             # Build tables in order: Monogram → Bigram → Trigram → Search Term
