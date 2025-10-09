@@ -19,7 +19,7 @@ Upload a BackView Search Term report (.xlsx/.csv) and get back an Excel with per
      uvicorn app.main:app --host 0.0.0.0 --port $PORT
      ```
 3. Click **Create Web Service**. You’ll get a URL like `https://your-service.onrender.com`.
-4. Open the URL → upload page is at `/` (simple form) or POST directly to `/process` from any frontend.
+4. Open the URL → upload page is at `/` with a drag-and-drop uploader, loading overlay, and toast confirmation (upload button also responds to Enter/Space); you can still POST directly to `/process` from any frontend.
 5. (Optional) Add a custom domain, or protect with Render Access Controls.
 
 ## Local run
