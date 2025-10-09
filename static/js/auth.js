@@ -8,21 +8,26 @@ const btnLogout = document.getElementById("btn-logout");
 // Helper: update UI by session
 async function refreshAuthUI() {
   const { data: { session } } = await sb.auth.getSession();
-  if (session?.user) {
-    elUser.textContent = session.user.email;
-    btnLogin.style.display = "none";
-    btnLogout.style.display = "inline-block";
-    document.body.classList.add("auth-ok");
-  } else {
-    elUser.textContent = "";
-    btnLogin.style.display = "inline-block";
-    btnLogout.style.display = "none";
-    document.body.classList.remove("auth-ok");
-  }
+  const authed = !!session?.user;
+
+  // toggle auth bar labels/buttons
+  elUser.textContent = authed ? session.user.email : "";
+  btnLogin.style.display  = authed ? "none" : "inline-block";
+  btnLogout.style.display = authed ? "inline-block" : "none";
+
+  // gate main UI vs sign-in screen
+  const main = document.getElementById("main-content");
+  const signin = document.getElementById("signin-screen");
+  if (main)   main.style.display   = authed ? "block" : "none";
+  if (signin) signin.style.display = authed ? "none"  : "grid";
+
+  document.body.classList.toggle("auth-ok", authed);
+
+  // let other scripts react (e.g., enabling submit)
   document.dispatchEvent(new CustomEvent("auth-state-change", { detail: { session } }));
 }
 
-// Sign in with Google (redirect back to current origin)
+// Sign in with Google (redirect to current origin)
 btnLogin.addEventListener("click", async () => {
   await sb.auth.signInWithOAuth({
     provider: "google",
@@ -30,10 +35,16 @@ btnLogin.addEventListener("click", async () => {
   });
 });
 
-// Sign out
+// Also wire the big button on the sign-in screen if present
+const btnLoginMain = document.getElementById("btn-login-main");
+if (btnLoginMain) {
+  btnLoginMain.addEventListener("click", () => btnLogin.click());
+}
+
+// Sign out (then hard refresh to clear any cached UI state)
 btnLogout.addEventListener("click", async () => {
-  await sb.auth.signOut();
-  await refreshAuthUI();
+  try { await sb.auth.signOut(); } catch {}
+  window.location.replace(window.location.origin);
 });
 
 // On page load + on state change
