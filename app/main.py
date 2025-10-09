@@ -1,18 +1,55 @@
 import os
-from fastapi import FastAPI, UploadFile, File, HTTPException
+import hashlib
+from datetime import datetime
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from jose import jwt, JWTError
 from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
 import io, re
 
-APP_VERSION = "2025-10-03-currency-sanitize"
+APP_VERSION = "2025-10-05-summary-grouping"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")  # from Supabase Settings → API → JWT secret
+SUPABASE_JWT_AUDIENCE = "authenticated"
+SUPABASE_ISS = "https://iqkmygvncovwdxagewal.supabase.co/auth/v1"
+
+auth_scheme = HTTPBearer(auto_error=True)
+
+
+def verify_supabase_jwt(token: str):
+    if not SUPABASE_JWT_SECRET:
+        raise RuntimeError("SUPABASE_JWT_SECRET not set")
+    try:
+        payload = jwt.decode(
+            token,
+            SUPABASE_JWT_SECRET,
+            algorithms=["HS256"],
+            audience=SUPABASE_JWT_AUDIENCE,
+            options={"verify_iss": True},
+            issuer=SUPABASE_ISS,
+        )
+        return payload
+    except JWTError as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
+
+
+def require_user(creds: HTTPAuthorizationCredentials = Depends(auth_scheme)):
+    token = creds.credentials
+    return verify_supabase_jwt(token)
+
+
 # ── CORS ───────────────────────────────────────────────────────────────────────
-DEFAULT_ALLOWED = "https://ngram.ecomlabs.ca,https://ecomlabs-ngram.onrender.com"
+DEFAULT_ALLOWED = ",".join([
+    "https://ngram.ecomlabs.ca",
+    "https://ngram-dev.onrender.com",
+    "https://ecomlabs-ngram.onrender.com",
+])
 ALLOWED_ORIGINS = [
     origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED).split(",") if origin.strip()
 ]
@@ -21,7 +58,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["POST", "GET", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "*"],
 )
 
 # ── Static & health check ──────────────────────────────────────────────────────
@@ -150,6 +187,54 @@ def make_unique_sheet_name(name: str, used_lower: set) -> str:
     used_lower.add(cand.lower())
     return cand
 
+
+def derive_category(campaign_name: str) -> tuple[str, str, list[str]]:
+    """Returns (category_raw, category_key, notes)."""
+    notes: list[str] = []
+    s = str(campaign_name)
+    parts = s.split("|", 1)
+    if len(parts) == 1:
+        notes.append("No `|` detected—category derived from full name.")
+        left = s.strip()
+    else:
+        left = parts[0].strip()
+    if " - " in left:
+        category_raw = left.rsplit(" - ", 1)[-1].strip()
+    else:
+        notes.append("Used left chunk as category (no spaced hyphen).")
+        category_raw = left.strip()
+    category_key = re.sub(r"\s+", " ", category_raw).strip().lower()
+    if not category_key:
+        notes.append("Category empty; assigned '(uncategorized)'.")
+        category_raw = "(uncategorized)"
+        category_key = "(uncategorized)"
+    return category_raw, category_key, notes
+
+
+PALETTE = [
+    "#4C78A8", "#F58518", "#54A24B", "#EECA3B", "#B279A2", "#FF9DA6", "#9D755D", "#2978B5", "#8F8F8F", "#A0CBE8",
+    "#FFBE7D", "#59A14F", "#F2CF5B", "#B6992D", "#AF7AA1", "#FF9DA7", "#D3D3D3", "#76B7B2", "#E15759", "#F28E2B",
+]
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _is_dark(hex_color: str) -> bool:
+    # Perceived luminance (ITU-R BT.601)
+    r, g, b = _hex_to_rgb(hex_color)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    return luma < 140  # threshold for deciding white vs black text
+
+
+def color_for_category(category_key: str) -> str:
+    """Deterministically pick a tab color from PALETTE for a given category key."""
+    h = hashlib.md5(category_key.encode("utf-8")).hexdigest()
+    idx = int(h[:8], 16) % len(PALETTE)
+    return PALETTE[idx]
+
 # ── UI ─────────────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -166,7 +251,26 @@ def home():
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-  <main class="container" id="main-content">
+  <div id="auth-bar" style="
+  position: fixed; top: 12px; right: 12px; z-index: 1000;
+  display: flex; gap: 8px; align-items: center;">
+    <span id="auth-user" style="font-size: 14px; color: #555"></span>
+    <button id="btn-login" type="button">Sign in with Google</button>
+    <button id="btn-logout" type="button" style="display:none;">Sign out</button>
+  </div>
+  <section id="signin-screen" style="
+  min-height: 60vh; display: grid; place-items: center; padding: 24px;">
+    <div class="card" style="max-width:640px;">
+      <header>
+        <h1>Sign in</h1>
+        <p>This tool is for <strong>Ecomlabs employees</strong> only. Please sign in with your Google Workspace account to continue.</p>
+      </header>
+      <div style="display:flex; gap:12px; justify-content:flex-start;">
+        <button id="btn-login-main" type="button" class="btn-primary">Sign in with Google</button>
+      </div>
+    </div>
+  </section>
+  <main class="container" id="main-content" style="display:none;">
     <div class="card">
       <header>
         <h1>N-Gram Processor</h1>
@@ -213,28 +317,53 @@ def home():
   const submitBtn      = document.getElementById('submit-btn');
   const toast          = document.getElementById('toast');
 
+  const isAuthed = () => document.body.classList.contains('auth-ok');
+
   function updateUIForFile() {
     const hasFile = fileUpload.files && fileUpload.files.length > 0;
     fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
-    submitBtn.disabled = !hasFile;
+    submitBtn.disabled = !hasFile || !isAuthed();
   }
   fileUpload.addEventListener('change', updateUIForFile);
 
-  let submitted = false;
-  uploadForm.addEventListener('submit', (e) => {
-    if (!fileUpload.files.length) { e.preventDefault(); return; }
-    submitted = true;
+  document.addEventListener('auth-state-change', updateUIForFile);
+
+  uploadForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!fileUpload.files.length) { updateUIForFile(); return; }
+    if (!isAuthed()) { alert('Please sign in to upload.'); return; }
+
     mainContent.style.display = 'none';
     loadingOverlay.style.display = 'flex';
-  });
 
-  window.addEventListener('focus', () => {
-    if (submitted) {
-      loadingOverlay.style.display = 'none';
-      mainContent.style.display = 'block';
+    const formData = new FormData();
+    formData.append('file', fileUpload.files[0]);
+
+    try {
+      const res = await window.authorizedUpload('/process', formData, { timeoutMs: 180000 });
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+      const rawName = match ? (match[1] || match[2]) : 'ngrams.xlsx';
+      const filename = decodeURIComponent((rawName || 'ngrams.xlsx').replace(/\"/g, ''));
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
       toast.classList.add('show');
       setTimeout(() => toast.classList.remove('show'), 3000);
-      submitted = false;
+    } catch (err) {
+      console.error(err);
+      alert(err?.message || 'Upload failed');
+    } finally {
+      loadingOverlay.style.display = 'none';
+      mainContent.style.display = 'block';
     }
   });
 
@@ -273,17 +402,37 @@ def home():
     }
     updateUIForFile();
   });
+
+  updateUIForFile();
 </script>
+
+  <!-- Supabase UMD (exposes global `window.supabase`) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+
+  <!-- Supabase project config -->
+  <script>
+    window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
+    window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDAyNzAsImV4cCI6MjA3NTU3NjI3MH0.uFd4P-OiHDmczc67XkK1b3Y364jkXZE89lWBKY8rdtQ";
+  </script>
+
+  <!-- Auth logic (depends on UMD + config above) -->
+  <script src="/static/js/auth.js"></script>
 
 </body>
 </html>
     """
 
+
+@app.head("/")
+def home_head():
+    return HTMLResponse(status_code=200)
+
 # ── Processing ─────────────────────────────────────────────────────────────────
-START_ROW = 2  # shift all tables down by 2 rows
+START_ROW = 3  # leave an extra blank line before tables
 
 @app.post("/process")
-async def process(file: UploadFile = File(...)):
+async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
+    # 'user' is the decoded JWT payload; you can read user['email'] if needed.
     # Parse
     content = await file.read()
     try:
@@ -291,113 +440,239 @@ async def process(file: UploadFile = File(...)):
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Parse error: {e}")
 
+    campaign_items = []
+    for camp, sub in df.groupby("Campaign Name"):
+        cname = str(camp)
+        if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
+            continue
+
+        category_raw, category_key, cat_notes = derive_category(cname)
+
+        mono = build_ngram(sub, 1)
+        bi = build_ngram(sub, 2)
+        tri = build_ngram(sub, 3)
+
+        raw = sub.rename(columns={"Query": "Search Term"})[
+            ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
+        ].copy()
+        raw["NE/NP"] = ""
+        raw["Comments"] = ""
+
+        notes = list(cat_notes)
+        if mono.empty:
+            notes.append("Monogram table has no rows.")
+        if bi.empty:
+            notes.append("Bigram table has no rows.")
+        if tri.empty:
+            notes.append("Trigram table has no rows.")
+        if raw.empty:
+            notes.append("Search Term table has no rows.")
+
+        campaign_items.append(
+            {
+                "campaign_name": cname,
+                "category_raw": category_raw,
+                "category_key": category_key,
+                "mono": mono,
+                "bi": bi,
+                "tri": tri,
+                "raw": raw,
+                "notes": notes,
+            }
+        )
+
+    if not campaign_items:
+        raise HTTPException(status_code=400, detail="No eligible campaigns after filters (Ex./SD*).")
+
+    campaign_items.sort(key=lambda x: (x["category_key"], x["campaign_name"].lower()))
+
+    preview_used = set()
+    for item in campaign_items:
+        raw_name = item["campaign_name"]
+        sanitized = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(raw_name))
+        sanitized = re.sub(r"\s+", " ", sanitized).strip() or "Sheet"
+        base = sanitized[:31]
+        assigned = make_unique_sheet_name(raw_name, preview_used)
+        if len(sanitized) > len(base) and "Sheet name truncated to ≤31 chars." not in item["notes"]:
+            item["notes"].append("Sheet name truncated to ≤31 chars.")
+        if re.search(r'[:\\\/\?\*\[\]]', str(raw_name)) and "Invalid characters stripped from sheet name." not in item["notes"]:
+            item["notes"].append("Invalid characters stripped from sheet name.")
+        if assigned.lower() != base.lower() and "De-duplicated with suffix." not in item["notes"]:
+            item["notes"].append("De-duplicated with suffix.")
+        item["sheet_name"] = assigned
+
     # Build workbook in-memory
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
         book = writer.book
 
         # Formats
-        header_fmt   = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
-        grey_hdr_fmt = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
-        title_fmt    = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
-        pct_fmt      = book.add_format({"num_format":"0.00%"})
-        two_dec_fmt  = book.add_format({"num_format":"0.00"})  # CPC to 2 dp
-        bold_fmt     = book.add_format({"bold": True})
-        wrap_fmt     = book.add_format({"text_wrap": True})
+        header_fmt = book.add_format({"bg_color": "#FFCC99", "bold": False, "border": 1})
+        grey_hdr_fmt = book.add_format({"bg_color": "#F2F2F2", "bold": True, "border": 1})
+        title_fmt = book.add_format({"bold": True, "underline": True, "bottom": 2, "bottom_color": "#0077CC"})
+        pct_fmt = book.add_format({"num_format": "0.00%"})
+        two_dec_fmt = book.add_format({"num_format": "0.00"})
+        bold_fmt = book.add_format({"bold": True})
+        wrap_fmt = book.add_format({"text_wrap": True})
+        back_fmt = book.add_format({"color": "#666666", "italic": True, "underline": 1})
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
             ws.write(START_ROW + 0, start_col, title, title_fmt)
-
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
-                fmt = grey_hdr_fmt if col in ("NE/NP","Comments") else header_fmt
+                fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
                 ws.write(START_ROW + 2, start_col + j, col, fmt)
-
-            # Body starts at START_ROW + 3
             for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
                 for j, val in enumerate(row):
                     col_name = cols[j]
-                    if col_name in ("CTR","CVR","ACOS"):
+                    if col_name in ("CTR", "CVR", "ACOS"):
                         ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
                     elif col_name == "CPC":
                         ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
                     else:
                         ws.write(i, start_col + j, val)
-
-            data_first_excel_row = (START_ROW + 3) + 1  # zero-based -> Excel row number
+            data_first_excel_row = (START_ROW + 3) + 1
             return start_col + len(cols) + 1, data_first_excel_row
 
-        used_lower = set()
+        summary_ws = book.add_worksheet("Summary")
+        writer.sheets["Summary"] = summary_ws
 
-        for camp, sub in df.groupby("Campaign Name"):
-            cname = str(camp)
-            # Skip Exact match + Display campaigns
-            if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
-                continue
+        # Freeze top row + first 2 columns (keeps headers + key fields on screen)
+        summary_ws.freeze_panes(1, 2)
 
-            sheet_name = make_unique_sheet_name(cname, used_lower)
+        # Column titles (renamed)
+        sum_headers = [
+            "Campaign",
+            "Category",
+            "Search Terms",
+            "Monograms",
+            "Bigrams",
+            "Trigrams",
+            "Notes / Warnings",
+        ]
+
+        # Header formatting (bold, borders)
+        hdr_fmt = book.add_format({"bold": True, "bg_color": "#F2F2F2", "border": 1, "align": "left", "valign": "vcenter"})
+        for j, h in enumerate(sum_headers):
+            summary_ws.write(0, j, h, hdr_fmt)
+
+        # Base formats for body cells
+        text_left = book.add_format({"border": 1, "align": "left", "valign": "top"})
+        text_left_wrap = book.add_format({"border": 1, "align": "left", "valign": "top", "text_wrap": True})
+        count_center = book.add_format({"border": 1, "align": "center", "valign": "vcenter"})
+        link_fmt_center = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "color": "blue", "underline": 1})
+        zebra_fmt = book.add_format({"bg_color": "#FAFAFA"})
+
+        # Set readable column widths
+        # A: Campaign, B: Category, C–F counts, G: Notes
+        summary_ws.set_column("A:A", 60)  # Campaign (hyperlink)
+        summary_ws.set_column("B:B", 28)  # Category (colored)
+        summary_ws.set_column("C:F", 13)  # counts
+        summary_ws.set_column("G:G", 60)  # Notes / Warnings
+
+        # Optional: small run info top-right (above table)
+        runinfo_fmt = book.add_format({"italic": True, "font_color": "#666666"})
+        summary_ws.write(0, 9, f"Generated: {datetime.now():%Y-%m-%d %H:%M}", runinfo_fmt)
+        summary_ws.write(1, 9, f"Version: {APP_VERSION}", runinfo_fmt)
+
+        row = 1
+        sheet_name_map: dict[str, str] = {}
+
+        # Precompute colors per category
+        cat_color: dict[str, str] = {}
+        for item in campaign_items:
+            cat_color[item["category_key"]] = color_for_category(item["category_key"])
+
+        # Write rows
+        for item in campaign_items:
+            cname = item["campaign_name"]
+            cat_raw = item["category_raw"]
+            color_hex = cat_color[item["category_key"]]
+            # Pick white/black text for contrast
+            font_color = "#FFFFFF" if _is_dark(color_hex) else "#000000"
+            cat_fmt = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "bg_color": color_hex, "font_color": font_color, "bold": True})
+
+            # A: Campaign (temporary plain text; hyperlink applied later)
+            summary_ws.write(row, 0, cname, text_left)
+            # B: Category (colored cell)
+            summary_ws.write(row, 1, cat_raw, cat_fmt)
+            # C–F: counts
+            summary_ws.write_number(row, 2, len(item["raw"]), count_center)
+            summary_ws.write_number(row, 3, len(item["mono"]), count_center)
+            summary_ws.write_number(row, 4, len(item["bi"]), count_center)
+            summary_ws.write_number(row, 5, len(item["tri"]), count_center)
+            # G: Notes (wrap)
+            notes_text = "; ".join(item["notes"]) if item["notes"] else ""
+            summary_ws.write(row, 6, notes_text, text_left_wrap)
+
+            sheet_name_map[cname] = item["sheet_name"]
+            row += 1
+
+        for item in campaign_items:
+            sheet_name = item["sheet_name"]
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
+            ws.set_tab_color(cat_color[item["category_key"]])
 
-            # Top-of-sheet campaign info
-            ws.write(0, 0, "Campaign:", bold_fmt)  # A1
-            ws.write(0, 1, cname, wrap_fmt)        # B1
+            ws.write(0, 0, "Campaign:", bold_fmt)
+            ws.write(0, 1, item["campaign_name"], wrap_fmt)
+            ws.write_url(1, 0, "internal:'Summary'!A1", back_fmt, "← Back to Summary")
             ws.set_row(0, 24)
             ws.set_column(1, 1, 60)
 
-            # Build tables in order: Monogram → Bigram → Trigram → Search Term
-            mono = build_ngram(sub, 1)
-            bi   = build_ngram(sub, 2)
-            tri  = build_ngram(sub, 3)
-
-            # Search Term table
-            raw = sub.rename(columns={"Query": "Search Term"})[
-                ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d"]
-            ].copy()
-            raw["NE/NP"] = ""
-            raw["Comments"] = ""
-
-            # Write main tables
             col = 0
-            col, mono_first_row = write_pretty_table(ws, col, "Monogram", mono)  # A
+            col, _ = write_pretty_table(ws, col, "Monogram", item["mono"])
             mono_start_col = 0
 
-            col, bi_first_row = write_pretty_table(ws, col, "Bigram", bi)        # N (13)
+            col, _ = write_pretty_table(ws, col, "Bigram", item["bi"])
             bigram_start_col = 13
 
-            col, tri_first_row = write_pretty_table(ws, col, "Trigram", tri)     # AA (26)
+            col, _ = write_pretty_table(ws, col, "Trigram", item["tri"])
             trigram_start_col = 26
 
-            col, _ = write_pretty_table(ws, col, "Search Term", raw)
+            col, _ = write_pretty_table(ws, col, "Search Term", item["raw"])
 
-            # Placeholder headers for lookup columns
             placeholder_start = col + 1
-            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)  # AX
-            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
-            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
+            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)
+            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram", bold_fmt)
+            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram", bold_fmt)
 
-            # ── NE/NP MATCH formulas ───────────────────────────────────────────
             first_data_excel_row = START_ROW + 4
-
-            # Monogram: NE/NP column K; key A; lookup AX
-            for r in range(len(mono)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, mono_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")')
-
-            # Bigram: NE/NP column X; key N; lookup AY
-            for r in range(len(bi)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, bigram_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")')
-
-            # Trigram: NE/NP column AK; key AA; lookup AZ
-            for r in range(len(tri)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, trigram_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")')
+            for r_i in range(len(item["mono"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    mono_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),\"NP\",\"\")",
+                )
+            for r_i in range(len(item["bi"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    bigram_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),\"NP\",\"\")",
+                )
+            for r_i in range(len(item["tri"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    trigram_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),\"NP\",\"\")",
+                )
 
             ws.set_zoom(110)
+
+        # Add hyperlinks + zebra striping + autofilter
+        last_data_row = row - 1
+        r = 1
+        for item in campaign_items:
+            sname = sheet_name_map[item["campaign_name"]]
+            summary_ws.write_url(r, 0, f"internal:'{sname}'!A1", link_fmt_center, item["campaign_name"])
+            if r % 2 == 0:
+                summary_ws.set_row(r, None, zebra_fmt)
+            r += 1
+
+        summary_ws.autofilter(0, 0, last_data_row, len(sum_headers) - 1)
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
@@ -406,3 +681,8 @@ async def process(file: UploadFile = File(...)):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={dl_name}"}
     )
+
+
+@app.get("/auth/me")
+def me(user=Depends(require_user)):
+    return {"user": {"sub": user.get("sub"), "email": user.get("email")}}
