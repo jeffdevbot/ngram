@@ -1,5 +1,6 @@
 import os
 import hashlib
+from datetime import datetime
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -427,7 +428,7 @@ def home_head():
     return HTMLResponse(status_code=200)
 
 # ── Processing ─────────────────────────────────────────────────────────────────
-START_ROW = 2  # shift all tables down by 2 rows
+START_ROW = 3  # leave an extra blank line before tables
 
 @app.post("/process")
 async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
@@ -513,6 +514,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         two_dec_fmt = book.add_format({"num_format": "0.00"})
         bold_fmt = book.add_format({"bold": True})
         wrap_fmt = book.add_format({"text_wrap": True})
+        back_fmt = book.add_format({"color": "#666666", "italic": True, "underline": 1})
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
             ws.write(START_ROW + 0, start_col, title, title_fmt)
@@ -542,7 +544,6 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         sum_headers = [
             "Campaign",
             "Category",
-            "Open Sheet",
             "Search Terms",
             "Monograms",
             "Bigrams",
@@ -559,22 +560,20 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         text_left = book.add_format({"border": 1, "align": "left", "valign": "top"})
         text_left_wrap = book.add_format({"border": 1, "align": "left", "valign": "top", "text_wrap": True})
         count_center = book.add_format({"border": 1, "align": "center", "valign": "vcenter"})
-
-        # Hyperlink format for "→ Open"
-        link_fmt = book.add_format({"color": "blue", "underline": 1, "border": 1, "align": "center", "valign": "vcenter"})
+        link_fmt_center = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "color": "blue", "underline": 1})
+        zebra_fmt = book.add_format({"bg_color": "#FAFAFA"})
 
         # Set readable column widths
-        # A: Campaign, B: Category, C: Open, D–G counts, H: Notes
-        summary_ws.set_column("A:A", 60)  # Campaign
+        # A: Campaign, B: Category, C–F counts, G: Notes
+        summary_ws.set_column("A:A", 60)  # Campaign (hyperlink)
         summary_ws.set_column("B:B", 28)  # Category (colored)
-        summary_ws.set_column("C:C", 12)  # Open Sheet
-        summary_ws.set_column("D:G", 13)  # counts
-        summary_ws.set_column("H:H", 50)  # Notes / Warnings
+        summary_ws.set_column("C:F", 13)  # counts
+        summary_ws.set_column("G:G", 60)  # Notes / Warnings
 
-        # Optional: small run info top-left (above table)
+        # Optional: small run info top-right (above table)
         runinfo_fmt = book.add_format({"italic": True, "font_color": "#666666"})
-        summary_ws.write(0, 9, f"Version: {APP_VERSION}", runinfo_fmt)
-        summary_ws.write(1, 9, "Grouping: left of first '|' → after last ' - ' if present; else left chunk.", runinfo_fmt)
+        summary_ws.write(0, 9, f"Generated: {datetime.now():%Y-%m-%d %H:%M}", runinfo_fmt)
+        summary_ws.write(1, 9, f"Version: {APP_VERSION}", runinfo_fmt)
 
         row = 1
         sheet_name_map: dict[str, str] = {}
@@ -593,20 +592,18 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             font_color = "#FFFFFF" if _is_dark(color_hex) else "#000000"
             cat_fmt = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "bg_color": color_hex, "font_color": font_color, "bold": True})
 
-            # A: Campaign
+            # A: Campaign (temporary plain text; hyperlink applied later)
             summary_ws.write(row, 0, cname, text_left)
             # B: Category (colored cell)
             summary_ws.write(row, 1, cat_raw, cat_fmt)
-            # C: Open Sheet (link filled after sheets are created)
-            summary_ws.write(row, 2, "→ Open", link_fmt)
-            # D–G: counts
-            summary_ws.write_number(row, 3, len(item["raw"]), count_center)
-            summary_ws.write_number(row, 4, len(item["mono"]), count_center)
-            summary_ws.write_number(row, 5, len(item["bi"]), count_center)
-            summary_ws.write_number(row, 6, len(item["tri"]), count_center)
-            # H: Notes (wrap)
+            # C–F: counts
+            summary_ws.write_number(row, 2, len(item["raw"]), count_center)
+            summary_ws.write_number(row, 3, len(item["mono"]), count_center)
+            summary_ws.write_number(row, 4, len(item["bi"]), count_center)
+            summary_ws.write_number(row, 5, len(item["tri"]), count_center)
+            # G: Notes (wrap)
             notes_text = "; ".join(item["notes"]) if item["notes"] else ""
-            summary_ws.write(row, 7, notes_text, text_left_wrap)
+            summary_ws.write(row, 6, notes_text, text_left_wrap)
 
             sheet_name_map[cname] = item["sheet_name"]
             row += 1
@@ -619,7 +616,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
             ws.write(0, 0, "Campaign:", bold_fmt)
             ws.write(0, 1, item["campaign_name"], wrap_fmt)
-            ws.write_url(1, 0, "internal:'Summary'!A1", string="Back to Summary")
+            ws.write_url(1, 0, "internal:'Summary'!A1", back_fmt, "← Back to Summary")
             ws.set_row(0, 24)
             ws.set_column(1, 1, 60)
 
@@ -665,11 +662,17 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
             ws.set_zoom(110)
 
-        link_row = 1
+        # Add hyperlinks + zebra striping + autofilter
+        last_data_row = row - 1
+        r = 1
         for item in campaign_items:
             sname = sheet_name_map[item["campaign_name"]]
-            summary_ws.write_url(link_row, 2, f"internal:'{sname}'!A1", link_fmt, "→ Open")
-            link_row += 1
+            summary_ws.write_url(r, 0, f"internal:'{sname}'!A1", link_fmt_center, item["campaign_name"])
+            if r % 2 == 0:
+                summary_ws.set_row(r, None, zebra_fmt)
+            r += 1
+
+        summary_ws.autofilter(0, 0, last_data_row, len(sum_headers) - 1)
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
