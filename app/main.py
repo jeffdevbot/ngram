@@ -1,4 +1,6 @@
 import os
+import hashlib
+from collections import defaultdict
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -9,7 +11,7 @@ import pandas as pd
 import numpy as np
 import io, re
 
-APP_VERSION = "2025-10-03-currency-sanitize"
+APP_VERSION = "2025-10-05-summary-grouping"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
@@ -184,6 +186,42 @@ def make_unique_sheet_name(name: str, used_lower: set) -> str:
         i += 1
     used_lower.add(cand.lower())
     return cand
+
+
+def derive_category(campaign_name: str) -> tuple[str, str, list[str]]:
+    """Returns (category_raw, category_key, notes)."""
+    notes: list[str] = []
+    s = str(campaign_name)
+    parts = s.split("|", 1)
+    if len(parts) == 1:
+        notes.append("No `|` detected—category derived from full name.")
+        left = s.strip()
+    else:
+        left = parts[0].strip()
+    if " - " in left:
+        category_raw = left.rsplit(" - ", 1)[-1].strip()
+    else:
+        notes.append("Used left chunk as category (no spaced hyphen).")
+        category_raw = left.strip()
+    category_key = re.sub(r"\s+", " ", category_raw).strip().lower()
+    if not category_key:
+        notes.append("Category empty; assigned '(uncategorized)'.")
+        category_raw = "(uncategorized)"
+        category_key = "(uncategorized)"
+    return category_raw, category_key, notes
+
+
+PALETTE = [
+    "#4C78A8", "#F58518", "#54A24B", "#EECA3B", "#B279A2", "#FF9DA6", "#9D755D", "#2978B5", "#8F8F8F", "#A0CBE8",
+    "#FFBE7D", "#59A14F", "#F2CF5B", "#B6992D", "#AF7AA1", "#FF9DA7", "#D3D3D3", "#76B7B2", "#E15759", "#F28E2B",
+]
+
+
+def color_for_category(category_key: str) -> str:
+    """Deterministically pick a tab color from PALETTE for a given category key."""
+    h = hashlib.md5(category_key.encode("utf-8")).hexdigest()
+    idx = int(h[:8], 16) % len(PALETTE)
+    return PALETTE[idx]
 
 # ── UI ─────────────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
@@ -390,113 +428,219 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
     except Exception as e:
         raise HTTPException(status_code=400, detail=f"Parse error: {e}")
 
+    campaign_items = []
+    for camp, sub in df.groupby("Campaign Name"):
+        cname = str(camp)
+        if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
+            continue
+
+        category_raw, category_key, cat_notes = derive_category(cname)
+
+        mono = build_ngram(sub, 1)
+        bi = build_ngram(sub, 2)
+        tri = build_ngram(sub, 3)
+
+        raw = sub.rename(columns={"Query": "Search Term"})[
+            ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
+        ].copy()
+        raw["NE/NP"] = ""
+        raw["Comments"] = ""
+
+        notes = list(cat_notes)
+        if mono.empty:
+            notes.append("Monogram table has no rows.")
+        if bi.empty:
+            notes.append("Bigram table has no rows.")
+        if tri.empty:
+            notes.append("Trigram table has no rows.")
+        if raw.empty:
+            notes.append("Search Term table has no rows.")
+
+        campaign_items.append(
+            {
+                "campaign_name": cname,
+                "category_raw": category_raw,
+                "category_key": category_key,
+                "mono": mono,
+                "bi": bi,
+                "tri": tri,
+                "raw": raw,
+                "notes": notes,
+            }
+        )
+
+    if not campaign_items:
+        raise HTTPException(status_code=400, detail="No eligible campaigns after filters (Ex./SD*).")
+
+    campaign_items.sort(key=lambda x: (x["category_key"], x["campaign_name"].lower()))
+
+    preview_used = set()
+    for item in campaign_items:
+        raw_name = item["campaign_name"]
+        sanitized = re.sub(r'[:\\\/\?\*\[\]]', ' ', str(raw_name))
+        sanitized = re.sub(r"\s+", " ", sanitized).strip() or "Sheet"
+        base = sanitized[:31]
+        assigned = make_unique_sheet_name(raw_name, preview_used)
+        if len(sanitized) > len(base) and "Sheet name truncated to ≤31 chars." not in item["notes"]:
+            item["notes"].append("Sheet name truncated to ≤31 chars.")
+        if re.search(r'[:\\\/\?\*\[\]]', str(raw_name)) and "Invalid characters stripped from sheet name." not in item["notes"]:
+            item["notes"].append("Invalid characters stripped from sheet name.")
+        if assigned.lower() != base.lower() and "De-duplicated with suffix." not in item["notes"]:
+            item["notes"].append("De-duplicated with suffix.")
+        item["sheet_name"] = assigned
+
+    cat_color = defaultdict(lambda: "#8F8F8F")
+    for item in campaign_items:
+        cat_color[item["category_key"]] = color_for_category(item["category_key"])
+
     # Build workbook in-memory
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
         book = writer.book
 
         # Formats
-        header_fmt   = book.add_format({"bg_color":"#FFCC99","bold":False,"border":1})
-        grey_hdr_fmt = book.add_format({"bg_color":"#F2F2F2","bold":True,"border":1})
-        title_fmt    = book.add_format({"bold":True,"underline":True,"bottom":2,"bottom_color":"#0077CC"})
-        pct_fmt      = book.add_format({"num_format":"0.00%"})
-        two_dec_fmt  = book.add_format({"num_format":"0.00"})  # CPC to 2 dp
-        bold_fmt     = book.add_format({"bold": True})
-        wrap_fmt     = book.add_format({"text_wrap": True})
+        header_fmt = book.add_format({"bg_color": "#FFCC99", "bold": False, "border": 1})
+        grey_hdr_fmt = book.add_format({"bg_color": "#F2F2F2", "bold": True, "border": 1})
+        title_fmt = book.add_format({"bold": True, "underline": True, "bottom": 2, "bottom_color": "#0077CC"})
+        pct_fmt = book.add_format({"num_format": "0.00%"})
+        two_dec_fmt = book.add_format({"num_format": "0.00"})
+        bold_fmt = book.add_format({"bold": True})
+        wrap_fmt = book.add_format({"text_wrap": True})
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
             ws.write(START_ROW + 0, start_col, title, title_fmt)
-
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
-                fmt = grey_hdr_fmt if col in ("NE/NP","Comments") else header_fmt
+                fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
                 ws.write(START_ROW + 2, start_col + j, col, fmt)
-
-            # Body starts at START_ROW + 3
             for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
                 for j, val in enumerate(row):
                     col_name = cols[j]
-                    if col_name in ("CTR","CVR","ACOS"):
+                    if col_name in ("CTR", "CVR", "ACOS"):
                         ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
                     elif col_name == "CPC":
                         ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
                     else:
                         ws.write(i, start_col + j, val)
-
-            data_first_excel_row = (START_ROW + 3) + 1  # zero-based -> Excel row number
+            data_first_excel_row = (START_ROW + 3) + 1
             return start_col + len(cols) + 1, data_first_excel_row
 
-        used_lower = set()
+        summary_ws = book.add_worksheet("Summary")
+        writer.sheets["Summary"] = summary_ws
+        summary_ws.freeze_panes(1, 0)
 
-        for camp, sub in df.groupby("Campaign Name"):
-            cname = str(camp)
-            # Skip Exact match + Display campaigns
-            if any(x in cname for x in ["Ex.", "SDI", "SDV"]):
+        sum_headers = [
+            "Campaign",
+            "Category",
+            "Open",
+            "Rows (Search Term)",
+            "Monograms",
+            "Bigrams",
+            "Trigrams",
+            "Notes / Errors",
+        ]
+        for j, header in enumerate(sum_headers):
+            summary_ws.write(0, j, header, grey_hdr_fmt)
+
+        summary_row_map: dict[str, int] = {}
+        row_idx = 1
+        for item in campaign_items:
+            summary_ws.write(row_idx, 0, item["campaign_name"])
+            summary_ws.write(row_idx, 1, item["category_raw"])
+            summary_ws.write(row_idx, 2, "Open")
+            summary_ws.write_number(row_idx, 3, len(item["raw"]))
+            summary_ws.write_number(row_idx, 4, len(item["mono"]))
+            summary_ws.write_number(row_idx, 5, len(item["bi"]))
+            summary_ws.write_number(row_idx, 6, len(item["tri"]))
+            notes_str = "; ".join(item["notes"])
+            if notes_str:
+                summary_ws.write(row_idx, 7, notes_str, wrap_fmt)
+            else:
+                summary_ws.write(row_idx, 7, "")
+            summary_row_map[item["campaign_name"]] = row_idx
+            row_idx += 1
+
+        legend_start_col = len(sum_headers) + 2
+        summary_ws.write(0, legend_start_col, "Category Legend", bold_fmt)
+        seen_categories: dict[str, bool] = {}
+        legend_row = 1
+        for item in campaign_items:
+            key = item["category_key"]
+            if key in seen_categories:
                 continue
+            seen_categories[key] = True
+            swatch_fmt = book.add_format({"bg_color": cat_color[key]})
+            summary_ws.write(legend_row, legend_start_col, item["category_raw"])
+            summary_ws.write(legend_row, legend_start_col + 1, " ", swatch_fmt)
+            legend_row += 1
 
-            sheet_name = make_unique_sheet_name(cname, used_lower)
+        info_row = max(legend_row + 1, 3)
+        summary_ws.write(info_row, legend_start_col, "Run Info", bold_fmt)
+        summary_ws.write(info_row + 1, legend_start_col, f"Version: {APP_VERSION}")
+        summary_ws.write(
+            info_row + 2,
+            legend_start_col,
+            "Grouping: parse left of first '|' → after last ' - ' if present; else left chunk.",
+        )
+
+        for item in campaign_items:
+            sheet_name = item["sheet_name"]
             ws = book.add_worksheet(sheet_name)
             writer.sheets[sheet_name] = ws
+            ws.set_tab_color(cat_color[item["category_key"]])
 
-            # Top-of-sheet campaign info
-            ws.write(0, 0, "Campaign:", bold_fmt)  # A1
-            ws.write(0, 1, cname, wrap_fmt)        # B1
+            ws.write(0, 0, "Campaign:", bold_fmt)
+            ws.write(0, 1, item["campaign_name"], wrap_fmt)
+            ws.write_url(1, 0, "internal:'Summary'!A1", string="Back to Summary")
             ws.set_row(0, 24)
             ws.set_column(1, 1, 60)
 
-            # Build tables in order: Monogram → Bigram → Trigram → Search Term
-            mono = build_ngram(sub, 1)
-            bi   = build_ngram(sub, 2)
-            tri  = build_ngram(sub, 3)
-
-            # Search Term table
-            raw = sub.rename(columns={"Query": "Search Term"})[
-                ["Search Term","Impression","Click","Spend","Order 14d","Sales 14d"]
-            ].copy()
-            raw["NE/NP"] = ""
-            raw["Comments"] = ""
-
-            # Write main tables
             col = 0
-            col, mono_first_row = write_pretty_table(ws, col, "Monogram", mono)  # A
+            col, _ = write_pretty_table(ws, col, "Monogram", item["mono"])
             mono_start_col = 0
 
-            col, bi_first_row = write_pretty_table(ws, col, "Bigram", bi)        # N (13)
+            col, _ = write_pretty_table(ws, col, "Bigram", item["bi"])
             bigram_start_col = 13
 
-            col, tri_first_row = write_pretty_table(ws, col, "Trigram", tri)     # AA (26)
+            col, _ = write_pretty_table(ws, col, "Trigram", item["tri"])
             trigram_start_col = 26
 
-            col, _ = write_pretty_table(ws, col, "Search Term", raw)
+            col, _ = write_pretty_table(ws, col, "Search Term", item["raw"])
 
-            # Placeholder headers for lookup columns
             placeholder_start = col + 1
-            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)  # AX
-            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram",   bold_fmt)  # AY
-            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram",  bold_fmt)  # AZ
+            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)
+            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram", bold_fmt)
+            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram", bold_fmt)
 
-            # ── NE/NP MATCH formulas ───────────────────────────────────────────
             first_data_excel_row = START_ROW + 4
-
-            # Monogram: NE/NP column K; key A; lookup AX
-            for r in range(len(mono)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, mono_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),"NP","")')
-
-            # Bigram: NE/NP column X; key N; lookup AY
-            for r in range(len(bi)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, bigram_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),"NP","")')
-
-            # Trigram: NE/NP column AK; key AA; lookup AZ
-            for r in range(len(tri)):
-                excel_row = first_data_excel_row + r
-                ws.write_formula((START_ROW + 3) + r, trigram_start_col + 10,
-                                 f'=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),"NP","")')
+            for r_i in range(len(item["mono"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    mono_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),\"NP\",\"\")",
+                )
+            for r_i in range(len(item["bi"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    bigram_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),\"NP\",\"\")",
+                )
+            for r_i in range(len(item["tri"])):
+                excel_row = first_data_excel_row + r_i
+                ws.write_formula(
+                    (START_ROW + 3) + r_i,
+                    trigram_start_col + 10,
+                    f"=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),\"NP\",\"\")",
+                )
 
             ws.set_zoom(110)
+
+        for item in campaign_items:
+            summary_row = summary_row_map[item["campaign_name"]]
+            url = f"internal:'{item['sheet_name']}'!A1"
+            summary_ws.write_url(summary_row, 2, url, string="Open")
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
