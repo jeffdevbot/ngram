@@ -1,6 +1,6 @@
 # Ecomlabs N-Gram Processor (Render)
 
-Upload a BackView Search Term report (.xlsx/.csv) and get back an Excel with per-campaign **Monogram / Bigram / Trigram** tables.
+Upload a BackView Search Term report (.xlsx/.xls/.csv) and get back an Excel with per-campaign **Monogram / Bigram / Trigram** tables.
 
 - **ASIN-only queries removed**
 - **Exact match** campaigns (contain `Ex.`) **skipped**
