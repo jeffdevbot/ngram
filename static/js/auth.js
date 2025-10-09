@@ -5,7 +5,10 @@ const elUser = document.getElementById("auth-user");
 const btnLogin = document.getElementById("btn-login");
 const btnLogout = document.getElementById("btn-logout");
 
+let currentSession = null;
+let syncSessionPromise = null;
 let toastHideTimer;
+
 function showToast(message) {
   const toast = document.getElementById("toast");
   if (toast) {
@@ -18,59 +21,108 @@ function showToast(message) {
   }
 }
 
-// Helper: update UI by session
-async function refreshAuthUI() {
-  const { data: { session } } = await sb.auth.getSession();
-  const authed = !!session?.user;
+function applySession(session) {
+  const previousToken = currentSession?.access_token;
+  const previousAuthed = !!currentSession?.user;
 
-  // toggle auth bar labels/buttons
-  elUser.textContent = authed ? session.user.email : "";
-  btnLogin.style.display  = authed ? "none" : "inline-block";
-  btnLogout.style.display = authed ? "inline-block" : "none";
+  currentSession = session ?? null;
+  const authed = !!currentSession?.user;
 
-  // gate main UI vs sign-in screen
+  if (elUser) {
+    elUser.textContent = authed ? currentSession.user.email : "";
+  }
+  if (btnLogin) {
+    btnLogin.style.display = authed ? "none" : "inline-block";
+  }
+  if (btnLogout) {
+    btnLogout.style.display = authed ? "inline-block" : "none";
+  }
+
   const main = document.getElementById("main-content");
   const signin = document.getElementById("signin-screen");
-  if (main)   main.style.display   = authed ? "block" : "none";
-  if (signin) signin.style.display = authed ? "none"  : "grid";
+  if (main) main.style.display = authed ? "block" : "none";
+  if (signin) signin.style.display = authed ? "none" : "grid";
 
   document.body.classList.toggle("auth-ok", authed);
 
-  // let other scripts react (e.g., enabling submit)
-  document.dispatchEvent(new CustomEvent("auth-state-change", { detail: { session } }));
+  if (previousToken !== currentSession?.access_token || previousAuthed !== authed) {
+    document.dispatchEvent(new CustomEvent("auth-state-change", { detail: { session: currentSession, authed } }));
+  }
 }
 
-// Sign in with Google (redirect to current origin)
-btnLogin.addEventListener("click", async () => {
-  await sb.auth.signInWithOAuth({
-    provider: "google",
-    options: { redirectTo: window.location.origin }
-  });
-});
-
-// Also wire the big button on the sign-in screen if present
-const btnLoginMain = document.getElementById("btn-login-main");
-if (btnLoginMain) {
-  btnLoginMain.addEventListener("click", () => btnLogin.click());
-}
-
-// Sign out (clean UI + URL on success)
-btnLogout.addEventListener("click", async () => {
-  const { error } = await sb.auth.signOut();
-  if (error) {
-    showToast(error.message || "Failed to sign out. Please try again.");
-    return;
+async function syncSession() {
+  if (syncSessionPromise) {
+    return syncSessionPromise;
   }
 
-  await refreshAuthUI();
+  syncSessionPromise = sb.auth.getSession()
+    .then(({ data: { session } }) => {
+      applySession(session);
+      return session ?? null;
+    })
+    .catch((err) => {
+      console.error("Failed to fetch auth session", err);
+      applySession(null);
+      return null;
+    })
+    .finally(() => {
+      syncSessionPromise = null;
+    });
 
+  return syncSessionPromise;
+}
+
+function clearAuthUrl() {
   const cleanUrl = `${window.location.origin}${window.location.pathname}`;
   if (window.location.search || window.location.hash) {
     window.history.replaceState({}, document.title, cleanUrl);
   }
-});
+}
 
-// Handle OAuth redirects before refreshing UI state
+if (btnLogin) {
+  btnLogin.addEventListener("click", async () => {
+    await sb.auth.signInWithOAuth({
+      provider: "google",
+      options: { redirectTo: window.location.origin }
+    });
+  });
+}
+
+const btnLoginMain = document.getElementById("btn-login-main");
+if (btnLoginMain && btnLogin) {
+  btnLoginMain.addEventListener("click", () => btnLogin.click());
+}
+
+if (btnLogout) {
+  btnLogout.addEventListener("click", async () => {
+    if (btnLogout.disabled) return;
+
+    btnLogout.disabled = true;
+    btnLogout.setAttribute("aria-busy", "true");
+
+    try {
+      const { error: localError } = await sb.auth.signOut({ scope: "local" });
+      if (localError) throw localError;
+
+      // Best-effort global sign-out to revoke refresh tokens on other devices.
+      sb.auth.signOut({ scope: "global" }).catch((err) => {
+        console.warn("Global sign-out failed", err);
+      });
+
+      applySession(null);
+      clearAuthUrl();
+      showToast("Signed out");
+    } catch (error) {
+      console.error("Sign-out failed", error);
+      showToast(error?.message || "Failed to sign out. Please try again.");
+      await syncSession();
+    } finally {
+      btnLogout.disabled = false;
+      btnLogout.removeAttribute("aria-busy");
+    }
+  });
+}
+
 async function handleOAuthRedirect() {
   const url = new URL(window.location.href);
   const code = url.searchParams.get("code");
@@ -80,12 +132,12 @@ async function handleOAuthRedirect() {
     console.error("OAuth error:", error);
     alert(`Sign-in failed: ${error}`);
     history.replaceState({}, document.title, `${url.origin}${url.pathname}`);
-    await refreshAuthUI();
+    await syncSession();
     return;
   }
 
   if (!code) {
-    await refreshAuthUI();
+    await syncSession();
     return;
   }
 
@@ -94,7 +146,7 @@ async function handleOAuthRedirect() {
     console.error("Failed to exchange auth code:", exchangeError);
     alert(`Sign-in failed: ${exchangeError.message || exchangeError}`);
     history.replaceState({}, document.title, `${url.origin}${url.pathname}`);
-    await refreshAuthUI();
+    await syncSession();
     return;
   }
 
@@ -103,27 +155,38 @@ async function handleOAuthRedirect() {
   url.hash = "";
   history.replaceState({}, document.title, `${url.origin}${url.pathname}${url.search}`);
 
-  await refreshAuthUI();
+  await syncSession();
 }
 
-// On page load + on state change
-handleOAuthRedirect().catch((err) => {
-  console.error("Unexpected auth init error", err);
-  refreshAuthUI();
-});
-sb.auth.onAuthStateChange((_evt, _session) => refreshAuthUI());
+sb.auth.onAuthStateChange((_evt, session) => applySession(session));
 
-// ---- Attach Authorization header to your upload fetch ----
-// Wrap your existing upload submission so it includes the bearer token.
-async function authorizedUpload(url, formData) {
-  const { data: { session } } = await sb.auth.getSession();
+async function authorizedUpload(url, formData, options = {}) {
+  const { timeoutMs = 120000 } = options;
+
+  const session = currentSession ?? (await syncSession());
   const token = session?.access_token;
   if (!token) throw new Error("Not authenticated");
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Authorization": `Bearer ${token}` },
-    body: formData
-  });
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Authorization": `Bearer ${token}` },
+      body: formData,
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Upload timed out. Please try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+
   if (!res.ok) {
     const msg = await res.text();
     throw new Error(`Upload failed: ${res.status} ${msg}`);
@@ -131,5 +194,9 @@ async function authorizedUpload(url, formData) {
   return res;
 }
 
-// Expose for your existing code to use
 window.authorizedUpload = authorizedUpload;
+
+handleOAuthRedirect().catch((err) => {
+  console.error("Unexpected auth init error", err);
+  syncSession();
+});
