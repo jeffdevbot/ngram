@@ -208,7 +208,19 @@ def home():
     <button id="btn-login" type="button">Sign in with Google</button>
     <button id="btn-logout" type="button" style="display:none;">Sign out</button>
   </div>
-  <main class="container" id="main-content">
+  <section id="signin-screen" style="
+  min-height: 60vh; display: grid; place-items: center; padding: 24px;">
+    <div class="card" style="max-width:640px;">
+      <header>
+        <h1>Sign in</h1>
+        <p>This tool is for <strong>Ecomlabs employees</strong> only. Please sign in with your Google Workspace account to continue.</p>
+      </header>
+      <div style="display:flex; gap:12px; justify-content:flex-start;">
+        <button id="btn-login-main" type="button" class="btn-primary">Sign in with Google</button>
+      </div>
+    </div>
+  </section>
+  <main class="container" id="main-content" style="display:none;">
     <div class="card">
       <header>
         <h1>N-Gram Processor</h1>
