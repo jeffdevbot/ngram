@@ -290,7 +290,7 @@ def home():
     formData.append('file', fileUpload.files[0]);
 
     try {
-      const res = await window.authorizedUpload('/process', formData);
+      const res = await window.authorizedUpload('/process', formData, { timeoutMs: 180000 });
       const blob = await res.blob();
       const disposition = res.headers.get('Content-Disposition') || '';
       const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
@@ -371,6 +371,11 @@ def home():
 </body>
 </html>
     """
+
+
+@app.head("/")
+def home_head():
+    return HTMLResponse(status_code=200)
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 START_ROW = 2  # shift all tables down by 2 rows
