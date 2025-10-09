@@ -199,11 +199,12 @@ def home():
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
-  <script src="https://esm.sh/@supabase/supabase-js@2.45.4"></script>
 </head>
 <body>
-  <div id="auth-bar" style="display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:8px 12px;border-bottom:1px solid #eee;">
-    <span id="auth-user" style="font-size:14px;color:#555"></span>
+  <div id="auth-bar" style="
+  position: fixed; top: 12px; right: 12px; z-index: 1000;
+  display: flex; gap: 8px; align-items: center;">
+    <span id="auth-user" style="font-size: 14px; color: #555"></span>
     <button id="btn-login" type="button">Sign in with Google</button>
     <button id="btn-logout" type="button" style="display:none;">Sign out</button>
   </div>
@@ -343,11 +344,16 @@ def home():
   updateUIForFile();
 </script>
 
+  <!-- Supabase UMD (exposes global `window.supabase`) -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+
+  <!-- Supabase project config -->
   <script>
-    // Inject your Supabase project values
     window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
     window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDAyNzAsImV4cCI6MjA3NTU3NjI3MH0.uFd4P-OiHDmczc67XkK1b3Y364jkXZE89lWBKY8rdtQ";
   </script>
+
+  <!-- Auth logic (depends on UMD + config above) -->
   <script src="/static/js/auth.js"></script>
 
 </body>
