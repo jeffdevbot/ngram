@@ -57,6 +57,11 @@ curl -X POST \
 ### `GET /healthz`
 - **Description:** Health check endpoint that returns service status and version.
 
+Example command (local server):
+```bash
+curl -s http://localhost:8000/healthz | python -m json.tool
+```
+
 Example response:
 ```json
 {
