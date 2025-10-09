@@ -1,9 +1,9 @@
 # Ecomlabs N-Gram Processor (FastAPI)
 
-A FastAPI service that accepts BackView Search Term reports and produces Excel workbooks with n-gram analysis per campaign.
+A FastAPI service that accepts BackView Search Term Reports and produces Excel workbooks with n-gram analysis per campaign.
 
 ## Input expectations
-- Upload a **BackView Search Term report** (`.xlsx`, `.xls`, or `.csv`).
+- Upload a **BackView Search Term Report** (`.xlsx`, `.xls`, or `.csv`).
 - The report contains metadata rows; the app reads the **header at row 9** (1-indexed, FastAPI uses `header=8`).
 - Required columns: `Customer Search Term`, `Impressions`, `Clicks`, `Spend`, `Order 14d`, `Sales 14d`, and `Campaign Name` (accepts common variations; casing/spacing is normalized).
 
@@ -15,6 +15,16 @@ For every eligible campaign, the generated workbook includes four side-by-side t
 4. **Search Term** (original queries with editable NE/NP and Comments columns)
 
 Each table contains impressions, clicks, spend, orders, sales, CTR, CVR, CPC, ACOS, and blank **NE/NP**/**Comments** columns with lookup placeholders for analyst workflows.
+Each campaign appears on its own Excel sheet where the Monogram, Bigram, Trigram, and Search Term tables are laid out horizontally.
+
+```
+CTR = Clicks / Impressions
+CVR = Orders / Clicks
+CPC = Spend / Clicks
+ACOS = Spend / Sales
+```
+
+ROAS has been intentionally removed.
 
 ## Filters applied automatically
 - **ASIN-only removal:** queries that are exactly 10-character ASINs are dropped before n-gram generation.
@@ -29,7 +39,7 @@ The numeric sanitizer strips currency symbols and formatting before converting t
 
 ## API reference
 ### `POST /process`
-- **Description:** Accepts a BackView Search Term report and returns an Excel workbook (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`).
+- **Description:** Accepts a BackView Search Term Report and returns an Excel workbook (`application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`).
 - **Request:** `multipart/form-data` with a `file` field.
 - **Response:** Streaming binary Excel file with campaign tabs.
 
@@ -68,7 +78,9 @@ Example response:
      ```bash
      uvicorn app.main:app --host 0.0.0.0 --port $PORT
      ```
-3. Deploy. The upload UI is at `/`; the API is available at `/process` and `/healthz`.
+3. Deploy.
+   - Upload UI: `/`
+   - API endpoints: `/process`, `/healthz`
 4. Optionally configure a custom domain or Render Access Controls.
 
 ## Local development
@@ -80,7 +92,7 @@ uvicorn app.main:app --reload
 ```
 
 ## Troubleshooting
-- **Header errors:** Confirm the report is a BackView Search Term export and that the true header row is present at row 9. Extra rows above the header must remain for the parser to align correctly.
+- **Header errors:** Confirm the report is a BackView Search Term Report export and that the true header row is present at row 9. Extra rows above the header must remain for the parser to align correctly.
 - **Parse errors about missing columns:** Ensure the uploaded file contains the required columns (campaign name, impressions, clicks, spend, orders, sales, and query/search term). Column labels can vary, but they must map to those fields.
 - **Currency/number issues:** If you see zeros where data is expected, check that numeric cells contain dot-decimal values; the sanitizer strips unsupported characters but leaves decimals intact.
 
