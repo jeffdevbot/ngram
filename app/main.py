@@ -1,6 +1,5 @@
 import os
 import hashlib
-from collections import defaultdict
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -215,6 +214,18 @@ PALETTE = [
     "#4C78A8", "#F58518", "#54A24B", "#EECA3B", "#B279A2", "#FF9DA6", "#9D755D", "#2978B5", "#8F8F8F", "#A0CBE8",
     "#FFBE7D", "#59A14F", "#F2CF5B", "#B6992D", "#AF7AA1", "#FF9DA7", "#D3D3D3", "#76B7B2", "#E15759", "#F28E2B",
 ]
+
+
+def _hex_to_rgb(hex_color: str) -> tuple[int, int, int]:
+    h = hex_color.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _is_dark(hex_color: str) -> bool:
+    # Perceived luminance (ITU-R BT.601)
+    r, g, b = _hex_to_rgb(hex_color)
+    luma = 0.299 * r + 0.587 * g + 0.114 * b
+    return luma < 140  # threshold for deciding white vs black text
 
 
 def color_for_category(category_key: str) -> str:
@@ -489,10 +500,6 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             item["notes"].append("De-duplicated with suffix.")
         item["sheet_name"] = assigned
 
-    cat_color = defaultdict(lambda: "#8F8F8F")
-    for item in campaign_items:
-        cat_color[item["category_key"]] = color_for_category(item["category_key"])
-
     # Build workbook in-memory
     out = io.BytesIO()
     with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
@@ -527,61 +534,82 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
         summary_ws = book.add_worksheet("Summary")
         writer.sheets["Summary"] = summary_ws
-        summary_ws.freeze_panes(1, 0)
 
+        # Freeze top row + first 2 columns (keeps headers + key fields on screen)
+        summary_ws.freeze_panes(1, 2)
+
+        # Column titles (renamed)
         sum_headers = [
             "Campaign",
             "Category",
-            "Open",
-            "Rows (Search Term)",
+            "Open Sheet",
+            "Search Terms",
             "Monograms",
             "Bigrams",
             "Trigrams",
-            "Notes / Errors",
+            "Notes / Warnings",
         ]
-        for j, header in enumerate(sum_headers):
-            summary_ws.write(0, j, header, grey_hdr_fmt)
 
-        summary_row_map: dict[str, int] = {}
-        row_idx = 1
+        # Header formatting (bold, borders)
+        hdr_fmt = book.add_format({"bold": True, "bg_color": "#F2F2F2", "border": 1, "align": "left", "valign": "vcenter"})
+        for j, h in enumerate(sum_headers):
+            summary_ws.write(0, j, h, hdr_fmt)
+
+        # Base formats for body cells
+        text_left = book.add_format({"border": 1, "align": "left", "valign": "top"})
+        text_left_wrap = book.add_format({"border": 1, "align": "left", "valign": "top", "text_wrap": True})
+        count_center = book.add_format({"border": 1, "align": "center", "valign": "vcenter"})
+
+        # Hyperlink format for "→ Open"
+        link_fmt = book.add_format({"color": "blue", "underline": 1, "border": 1, "align": "center", "valign": "vcenter"})
+
+        # Set readable column widths
+        # A: Campaign, B: Category, C: Open, D–G counts, H: Notes
+        summary_ws.set_column("A:A", 60)  # Campaign
+        summary_ws.set_column("B:B", 28)  # Category (colored)
+        summary_ws.set_column("C:C", 12)  # Open Sheet
+        summary_ws.set_column("D:G", 13)  # counts
+        summary_ws.set_column("H:H", 50)  # Notes / Warnings
+
+        # Optional: small run info top-left (above table)
+        runinfo_fmt = book.add_format({"italic": True, "font_color": "#666666"})
+        summary_ws.write(0, 9, f"Version: {APP_VERSION}", runinfo_fmt)
+        summary_ws.write(1, 9, "Grouping: left of first '|' → after last ' - ' if present; else left chunk.", runinfo_fmt)
+
+        row = 1
+        sheet_name_map: dict[str, str] = {}
+
+        # Precompute colors per category
+        cat_color: dict[str, str] = {}
         for item in campaign_items:
-            summary_ws.write(row_idx, 0, item["campaign_name"])
-            summary_ws.write(row_idx, 1, item["category_raw"])
-            summary_ws.write(row_idx, 2, "Open")
-            summary_ws.write_number(row_idx, 3, len(item["raw"]))
-            summary_ws.write_number(row_idx, 4, len(item["mono"]))
-            summary_ws.write_number(row_idx, 5, len(item["bi"]))
-            summary_ws.write_number(row_idx, 6, len(item["tri"]))
-            notes_str = "; ".join(item["notes"])
-            if notes_str:
-                summary_ws.write(row_idx, 7, notes_str, wrap_fmt)
-            else:
-                summary_ws.write(row_idx, 7, "")
-            summary_row_map[item["campaign_name"]] = row_idx
-            row_idx += 1
+            cat_color[item["category_key"]] = color_for_category(item["category_key"])
 
-        legend_start_col = len(sum_headers) + 2
-        summary_ws.write(0, legend_start_col, "Category Legend", bold_fmt)
-        seen_categories: dict[str, bool] = {}
-        legend_row = 1
+        # Write rows
         for item in campaign_items:
-            key = item["category_key"]
-            if key in seen_categories:
-                continue
-            seen_categories[key] = True
-            swatch_fmt = book.add_format({"bg_color": cat_color[key]})
-            summary_ws.write(legend_row, legend_start_col, item["category_raw"])
-            summary_ws.write(legend_row, legend_start_col + 1, " ", swatch_fmt)
-            legend_row += 1
+            cname = item["campaign_name"]
+            cat_raw = item["category_raw"]
+            color_hex = cat_color[item["category_key"]]
+            # Pick white/black text for contrast
+            font_color = "#FFFFFF" if _is_dark(color_hex) else "#000000"
+            cat_fmt = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "bg_color": color_hex, "font_color": font_color, "bold": True})
 
-        info_row = max(legend_row + 1, 3)
-        summary_ws.write(info_row, legend_start_col, "Run Info", bold_fmt)
-        summary_ws.write(info_row + 1, legend_start_col, f"Version: {APP_VERSION}")
-        summary_ws.write(
-            info_row + 2,
-            legend_start_col,
-            "Grouping: parse left of first '|' → after last ' - ' if present; else left chunk.",
-        )
+            # A: Campaign
+            summary_ws.write(row, 0, cname, text_left)
+            # B: Category (colored cell)
+            summary_ws.write(row, 1, cat_raw, cat_fmt)
+            # C: Open Sheet (link filled after sheets are created)
+            summary_ws.write(row, 2, "→ Open", link_fmt)
+            # D–G: counts
+            summary_ws.write_number(row, 3, len(item["raw"]), count_center)
+            summary_ws.write_number(row, 4, len(item["mono"]), count_center)
+            summary_ws.write_number(row, 5, len(item["bi"]), count_center)
+            summary_ws.write_number(row, 6, len(item["tri"]), count_center)
+            # H: Notes (wrap)
+            notes_text = "; ".join(item["notes"]) if item["notes"] else ""
+            summary_ws.write(row, 7, notes_text, text_left_wrap)
+
+            sheet_name_map[cname] = item["sheet_name"]
+            row += 1
 
         for item in campaign_items:
             sheet_name = item["sheet_name"]
@@ -637,10 +665,11 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
             ws.set_zoom(110)
 
+        link_row = 1
         for item in campaign_items:
-            summary_row = summary_row_map[item["campaign_name"]]
-            url = f"internal:'{item['sheet_name']}'!A1"
-            summary_ws.write_url(summary_row, 2, url, string="Open")
+            sname = sheet_name_map[item["campaign_name"]]
+            summary_ws.write_url(link_row, 2, f"internal:'{sname}'!A1", link_fmt, "→ Open")
+            link_row += 1
 
     out.seek(0)
     dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
