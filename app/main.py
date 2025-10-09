@@ -1,7 +1,9 @@
 import os
-from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from jose import jwt, JWTError
 from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
@@ -11,8 +13,41 @@ APP_VERSION = "2025-10-03-currency-sanitize"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
+SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")  # from Supabase Settings → API → JWT secret
+SUPABASE_JWT_AUDIENCE = "authenticated"
+SUPABASE_ISS = "https://iqkmygvncovwdxagewal.supabase.co/auth/v1"
+
+auth_scheme = HTTPBearer(auto_error=True)
+
+
+def verify_supabase_jwt(token: str):
+    if not SUPABASE_JWT_SECRET:
+        raise RuntimeError("SUPABASE_JWT_SECRET not set")
+    try:
+        payload = jwt.decode(
+            token,
+            SUPABASE_JWT_SECRET,
+            algorithms=["HS256"],
+            audience=SUPABASE_JWT_AUDIENCE,
+            options={"verify_iss": True},
+            issuer=SUPABASE_ISS,
+        )
+        return payload
+    except JWTError as e:
+        raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
+
+
+def require_user(creds: HTTPAuthorizationCredentials = Depends(auth_scheme)):
+    token = creds.credentials
+    return verify_supabase_jwt(token)
+
+
 # ── CORS ───────────────────────────────────────────────────────────────────────
-DEFAULT_ALLOWED = "https://ngram.ecomlabs.ca,https://ecomlabs-ngram.onrender.com"
+DEFAULT_ALLOWED = ",".join([
+    "https://ngram.ecomlabs.ca",
+    "https://ngram-dev.onrender.com",
+    "https://ecomlabs-ngram.onrender.com",
+])
 ALLOWED_ORIGINS = [
     origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED).split(",") if origin.strip()
 ]
@@ -21,7 +56,7 @@ app.add_middleware(
     allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["POST", "GET", "OPTIONS"],
-    allow_headers=["*"],
+    allow_headers=["Authorization", "Content-Type", "*"],
 )
 
 # ── Static & health check ──────────────────────────────────────────────────────
@@ -164,8 +199,14 @@ def home():
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/static/style.css">
+  <script src="https://esm.sh/@supabase/supabase-js@2.45.4"></script>
 </head>
 <body>
+  <div id="auth-bar" style="display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:8px 12px;border-bottom:1px solid #eee;">
+    <span id="auth-user" style="font-size:14px;color:#555"></span>
+    <button id="btn-login" type="button">Sign in with Google</button>
+    <button id="btn-logout" type="button" style="display:none;">Sign out</button>
+  </div>
   <main class="container" id="main-content">
     <div class="card">
       <header>
@@ -213,28 +254,53 @@ def home():
   const submitBtn      = document.getElementById('submit-btn');
   const toast          = document.getElementById('toast');
 
+  const isAuthed = () => document.body.classList.contains('auth-ok');
+
   function updateUIForFile() {
     const hasFile = fileUpload.files && fileUpload.files.length > 0;
     fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
-    submitBtn.disabled = !hasFile;
+    submitBtn.disabled = !hasFile || !isAuthed();
   }
   fileUpload.addEventListener('change', updateUIForFile);
 
-  let submitted = false;
-  uploadForm.addEventListener('submit', (e) => {
-    if (!fileUpload.files.length) { e.preventDefault(); return; }
-    submitted = true;
+  document.addEventListener('auth-state-change', updateUIForFile);
+
+  uploadForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!fileUpload.files.length) { updateUIForFile(); return; }
+    if (!isAuthed()) { alert('Please sign in to upload.'); return; }
+
     mainContent.style.display = 'none';
     loadingOverlay.style.display = 'flex';
-  });
 
-  window.addEventListener('focus', () => {
-    if (submitted) {
-      loadingOverlay.style.display = 'none';
-      mainContent.style.display = 'block';
+    const formData = new FormData();
+    formData.append('file', fileUpload.files[0]);
+
+    try {
+      const res = await window.authorizedUpload('/process', formData);
+      const blob = await res.blob();
+      const disposition = res.headers.get('Content-Disposition') || '';
+      const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+      const rawName = match ? (match[1] || match[2]) : 'ngrams.xlsx';
+      const filename = decodeURIComponent((rawName || 'ngrams.xlsx').replace(/\"/g, ''));
+
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+
       toast.classList.add('show');
       setTimeout(() => toast.classList.remove('show'), 3000);
-      submitted = false;
+    } catch (err) {
+      console.error(err);
+      alert(err?.message || 'Upload failed');
+    } finally {
+      loadingOverlay.style.display = 'none';
+      mainContent.style.display = 'block';
     }
   });
 
@@ -273,7 +339,16 @@ def home():
     }
     updateUIForFile();
   });
+
+  updateUIForFile();
 </script>
+
+  <script>
+    // Inject your Supabase project values
+    window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
+    window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDAyNzAsImV4cCI6MjA3NTU3NjI3MH0.uFd4P-OiHDmczc67XkK1b3Y364jkXZE89lWBKY8rdtQ";
+  </script>
+  <script src="/static/js/auth.js"></script>
 
 </body>
 </html>
@@ -283,7 +358,8 @@ def home():
 START_ROW = 2  # shift all tables down by 2 rows
 
 @app.post("/process")
-async def process(file: UploadFile = File(...)):
+async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
+    # 'user' is the decoded JWT payload; you can read user['email'] if needed.
     # Parse
     content = await file.read()
     try:
@@ -406,3 +482,8 @@ async def process(file: UploadFile = File(...)):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename={dl_name}"}
     )
+
+
+@app.get("/auth/me")
+def me(user=Depends(require_user)):
+    return {"user": {"sub": user.get("sub"), "email": user.get("email")}}
