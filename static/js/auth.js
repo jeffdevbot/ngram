@@ -5,6 +5,19 @@ const elUser = document.getElementById("auth-user");
 const btnLogin = document.getElementById("btn-login");
 const btnLogout = document.getElementById("btn-logout");
 
+let toastHideTimer;
+function showToast(message) {
+  const toast = document.getElementById("toast");
+  if (toast) {
+    toast.textContent = message;
+    toast.classList.add("show");
+    if (toastHideTimer) clearTimeout(toastHideTimer);
+    toastHideTimer = setTimeout(() => toast.classList.remove("show"), 3000);
+  } else {
+    alert(message);
+  }
+}
+
 // Helper: update UI by session
 async function refreshAuthUI() {
   const { data: { session } } = await sb.auth.getSession();
@@ -41,10 +54,20 @@ if (btnLoginMain) {
   btnLoginMain.addEventListener("click", () => btnLogin.click());
 }
 
-// Sign out (then hard refresh to clear any cached UI state)
+// Sign out (clean UI + URL on success)
 btnLogout.addEventListener("click", async () => {
-  try { await sb.auth.signOut(); } catch {}
-  window.location.replace(window.location.origin);
+  const { error } = await sb.auth.signOut();
+  if (error) {
+    showToast(error.message || "Failed to sign out. Please try again.");
+    return;
+  }
+
+  await refreshAuthUI();
+
+  const cleanUrl = `${window.location.origin}${window.location.pathname}`;
+  if (window.location.search || window.location.hash) {
+    window.history.replaceState({}, document.title, cleanUrl);
+  }
 });
 
 // Handle OAuth redirects before refreshing UI state
