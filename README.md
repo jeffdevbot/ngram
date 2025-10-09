@@ -6,7 +6,8 @@ Upload a BackView Search Term report (.xlsx/.csv) and get back an Excel with per
 - **Exact match** campaigns (contain `Ex.`) **skipped**
 - **Display** campaigns (contain `SDI` or `SDV`) **skipped**
 - KPIs: CTR, CVR, CPC, ACOS (ROAS removed)
-- Extra editable columns at end of each table: **NE/NP**, **Comments**
+- Additional **Search Term** table with **Monogram / Bigram / Trigram** lookup columns that drive the NE/NP formulas
+- Extra editable columns at end of each table: **NE/NP**, **Comments** — NE/NP cells auto-populate from those lookup columns; update the lookup inputs to drive the formulas
 
 ## Deploy on Render (no Docker)
 1. Push this repo to GitHub.
