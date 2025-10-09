@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import StreamingResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
@@ -11,9 +12,9 @@ APP_VERSION = "2025-10-03-currency-sanitize"
 app = FastAPI(title="Ecomlabs N-Gram Processor")
 
 # ── CORS ───────────────────────────────────────────────────────────────────────
+DEFAULT_ALLOWED = "https://ngram.ecomlabs.ca,https://ecomlabs-ngram.onrender.com"
 ALLOWED_ORIGINS = [
-    "https://ngram.ecomlabs.ca",
-    "https://ecomlabs-ngram.onrender.com",
+    origin.strip() for origin in os.getenv("ALLOWED_ORIGINS", DEFAULT_ALLOWED).split(",") if origin.strip()
 ]
 app.add_middleware(
     CORSMiddleware,
