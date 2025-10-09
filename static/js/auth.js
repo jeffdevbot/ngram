@@ -47,8 +47,47 @@ btnLogout.addEventListener("click", async () => {
   window.location.replace(window.location.origin);
 });
 
+// Handle OAuth redirects before refreshing UI state
+async function handleOAuthRedirect() {
+  const url = new URL(window.location.href);
+  const code = url.searchParams.get("code");
+  const error = url.searchParams.get("error_description");
+
+  if (error) {
+    console.error("OAuth error:", error);
+    alert(`Sign-in failed: ${error}`);
+    history.replaceState({}, document.title, `${url.origin}${url.pathname}`);
+    await refreshAuthUI();
+    return;
+  }
+
+  if (!code) {
+    await refreshAuthUI();
+    return;
+  }
+
+  const { error: exchangeError } = await sb.auth.exchangeCodeForSession({ code });
+  if (exchangeError) {
+    console.error("Failed to exchange auth code:", exchangeError);
+    alert(`Sign-in failed: ${exchangeError.message || exchangeError}`);
+    history.replaceState({}, document.title, `${url.origin}${url.pathname}`);
+    await refreshAuthUI();
+    return;
+  }
+
+  url.searchParams.delete("code");
+  url.searchParams.delete("state");
+  url.hash = "";
+  history.replaceState({}, document.title, `${url.origin}${url.pathname}${url.search}`);
+
+  await refreshAuthUI();
+}
+
 // On page load + on state change
-refreshAuthUI();
+handleOAuthRedirect().catch((err) => {
+  console.error("Unexpected auth init error", err);
+  refreshAuthUI();
+});
 sb.auth.onAuthStateChange((_evt, _session) => refreshAuthUI());
 
 // ---- Attach Authorization header to your upload fetch ----
