@@ -1,4 +1,5 @@
 import logging
+import os
 import hashlib
 from datetime import datetime
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
@@ -10,7 +11,15 @@ from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
 import io, re
-import psutil, os, time, tempfile, gc
+import time, tempfile, gc
+# psutil is preferred for RSS; fall back to resource if unavailable
+try:
+    import psutil  # added to requirements.txt
+    _HAS_PSUTIL = True
+except Exception:
+    psutil = None
+    _HAS_PSUTIL = False
+    import resource
 
 APP_VERSION = "2025-10-05-summary-grouping"
 
@@ -68,7 +77,10 @@ logger = logging.getLogger(__name__)
 
 
 def _rss_mb():
-    return psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
+    if _HAS_PSUTIL:
+        return psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
+    # ru_maxrss is KB on Linux; convert to MB
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
 
 
 @app.middleware("http")
