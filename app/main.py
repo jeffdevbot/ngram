@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError
 from starlette.middleware.cors import CORSMiddleware
+from supabase import create_client
 import pandas as pd
 import numpy as np
 import io, re
@@ -29,6 +30,22 @@ MAX_UPLOAD_MB = 40  # hard cap for incoming files
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")  # from Supabase Settings → API → JWT secret
 SUPABASE_JWT_AUDIENCE = "authenticated"
 SUPABASE_ISS = "https://iqkmygvncovwdxagewal.supabase.co/auth/v1"
+SUPABASE_URL = os.getenv("SUPABASE_URL")
+SUPABASE_SERVICE_ROLE = os.getenv("SUPABASE_SERVICE_ROLE")
+ENABLE_USAGE_LOGGING = os.getenv("ENABLE_USAGE_LOGGING", "0") == "1"
+_supabase = (
+    create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE)
+    if ENABLE_USAGE_LOGGING and SUPABASE_URL and SUPABASE_SERVICE_ROLE
+    else None
+)
+
+
+def log_usage_async(payload: dict):
+    try:
+        if _supabase and ENABLE_USAGE_LOGGING:
+            _supabase.table("usage_events").insert(payload).execute()
+    except Exception as e:
+        print(f"[usage_log] failed: {e}")
 
 auth_scheme = HTTPBearer(auto_error=True)
 

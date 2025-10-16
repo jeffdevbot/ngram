@@ -7,3 +7,4 @@ xlsxwriter==3.2.0
 python-multipart==0.0.9
 python-jose[cryptography]==3.3.0
 psutil>=5.9
+supabase>=2.6.0
