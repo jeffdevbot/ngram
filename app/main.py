@@ -544,11 +544,11 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         except OSError:
             pass
         raise HTTPException(status_code=400, detail=f"Parse error: {e}")
-    else:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+    # delete the uploaded temp file now that it's parsed
+    try:
+        os.unlink(tmp_path)
+    except OSError:
+        pass
 
     campaign_items = []
     for camp, sub in df.groupby("Campaign Name"):
@@ -614,7 +614,11 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
     # Build workbook to a temp file on disk (constant memory mode)
     with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as out_tmp:
         out_path = out_tmp.name
-    with pd.ExcelWriter(out_path, engine="xlsxwriter", options={"constant_memory": True}) as writer:
+    with pd.ExcelWriter(
+        out_path,
+        engine="xlsxwriter",
+        engine_kwargs={"options": {"constant_memory": True}}
+    ) as writer:
         book = writer.book
 
         # Formats
