@@ -1,8 +1,8 @@
-import os
+import logging
 import hashlib
 from datetime import datetime
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
-from fastapi.responses import StreamingResponse, HTMLResponse
+from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError
@@ -10,10 +10,12 @@ from starlette.middleware.cors import CORSMiddleware
 import pandas as pd
 import numpy as np
 import io, re
+import psutil, os, time, tempfile, gc
 
 APP_VERSION = "2025-10-05-summary-grouping"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
+MAX_UPLOAD_MB = 40  # hard cap for incoming files
 
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")  # from Supabase Settings → API → JWT secret
 SUPABASE_JWT_AUDIENCE = "authenticated"
@@ -60,6 +62,29 @@ app.add_middleware(
     allow_methods=["POST", "GET", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type", "*"],
 )
+
+# ── Memory logging middleware ────────────────────────────────────────────────
+logger = logging.getLogger(__name__)
+
+
+def _rss_mb():
+    return psutil.Process(os.getpid()).memory_info().rss / (1024 * 1024)
+
+
+@app.middleware("http")
+async def mem_logging(request, call_next):
+    t0 = time.time()
+    m0 = _rss_mb()
+    try:
+        response = await call_next(request)
+        return response
+    finally:
+        m1 = _rss_mb()
+        dt = time.time() - t0
+        logger.info(
+            f"[MEM] path={request.url.path} rss_start_mb={m0:.1f} rss_end_mb={m1:.1f} "
+            f"delta_mb={m1 - m0:.1f} dur_s={dt:.2f}"
+        )
 
 # ── Static & health check ──────────────────────────────────────────────────────
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -169,6 +194,52 @@ def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
 
     df["Query"] = df["Query"].astype(str)
     # Remove ASIN-only queries
+    df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
+
+    return df[needed]
+
+
+def read_backview_path(path: str, original_name: str) -> pd.DataFrame:
+    # Reports have metadata rows; real header is row 9 (0-index -> header=8)
+    name = original_name.lower()
+    if name.endswith((".xlsx", ".xls")):
+        df = pd.read_excel(path, sheet_name=0, header=8)
+    else:
+        df = pd.read_csv(path)
+
+    def norm(s: str) -> str:
+        return re.sub(r"\s+", " ", str(s).strip().lower())
+
+    colmap = {}
+    for c in df.columns:
+        cl = norm(c)
+        if cl in {"customer search term", "query", "search term", "customer_search_term"}:
+            colmap[c] = "Query"
+        elif cl in {"impression", "impressions"}:
+            colmap[c] = "Impression"
+        elif cl in {"click", "clicks"}:
+            colmap[c] = "Click"
+        elif "spend" in cl:
+            colmap[c] = "Spend"
+        elif cl in {"order 14d", "orders 14d", "14 day total orders (#)", "14 day total orders", "total orders 14d"}:
+            colmap[c] = "Order 14d"
+        elif cl in {"sales 14d", "14 day total sales", "14 day total sales (cad)", "14 day total sales (usd)"}:
+            colmap[c] = "Sales 14d"
+        elif cl in {"campaign name", "campaign", "campaignname"}:
+            colmap[c] = "Campaign Name"
+
+    df = df.rename(columns=colmap)
+
+    needed = ["Query", "Impression", "Click", "Spend", "Order 14d", "Sales 14d", "Campaign Name"]
+    missing = [c for c in needed if c not in df.columns]
+    if missing:
+        seen = [str(x) for x in df.columns.tolist()]
+        raise ValueError(f"Missing columns: {missing}. Saw columns: {seen[:12]}")
+
+    for c in NUMERIC_COLS:
+        df[c] = clean_numeric(df[c])
+
+    df["Query"] = df["Query"].astype(str)
     df = df[df["Query"].str.strip().str.lower().str.match(ASIN_RE) == False]
 
     return df[needed]
@@ -433,12 +504,39 @@ START_ROW = 3  # leave an extra blank line before tables
 @app.post("/process")
 async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
     # 'user' is the decoded JWT payload; you can read user['email'] if needed.
-    # Parse
-    content = await file.read()
+    # Stream upload to disk in chunks with a size cap
+    total = 0
+    CHUNK = 1024 * 1024 * 2  # 2 MB
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp_path = tmp.name
+        while True:
+            chunk = await file.read(CHUNK)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > MAX_UPLOAD_MB * 1024 * 1024:
+                await file.close()
+                tmp.close()
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
+                raise HTTPException(status_code=413, detail="File too large")
+            tmp.write(chunk)
+    await file.close()
     try:
-        df = read_backview(file.filename, content)
+        df = read_backview_path(tmp_path, file.filename)
     except Exception as e:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
         raise HTTPException(status_code=400, detail=f"Parse error: {e}")
+    else:
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
 
     campaign_items = []
     for camp, sub in df.groupby("Campaign Name"):
@@ -501,9 +599,10 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             item["notes"].append("De-duplicated with suffix.")
         item["sheet_name"] = assigned
 
-    # Build workbook in-memory
-    out = io.BytesIO()
-    with pd.ExcelWriter(out, engine="xlsxwriter") as writer:
+    # Build workbook to a temp file on disk (constant memory mode)
+    with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as out_tmp:
+        out_path = out_tmp.name
+    with pd.ExcelWriter(out_path, engine="xlsxwriter", options={"constant_memory": True}) as writer:
         book = writer.book
 
         # Formats
@@ -672,14 +771,16 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
                 summary_ws.set_row(r, None, zebra_fmt)
             r += 1
 
-        summary_ws.autofilter(0, 0, last_data_row, len(sum_headers) - 1)
+    summary_ws.autofilter(0, 0, last_data_row, len(sum_headers) - 1)
 
-    out.seek(0)
-    dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$","", file.filename, flags=re.I) + "_ngrams.xlsx"
-    return StreamingResponse(
-        out,
+    dl_name = re.sub(r"\.(xlsx|xls|csv|txt)$", "", file.filename, flags=re.I) + "_ngrams.xlsx"
+    # cleanup large objects before returning
+    del df, campaign_items
+    gc.collect()
+    return FileResponse(
+        out_path,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={"Content-Disposition": f"attachment; filename={dl_name}"}
+        filename=dl_name,
     )
 
 
