@@ -9,7 +9,6 @@
   const brandEl = document.getElementById('brand_name');
   const notesEl = document.getElementById('notes');
   const formEl = document.getElementById('profile-form');
-  const userEmailEl = document.getElementById('user-email');
 
   // Tag inputs
   initTagInput('competitor', 'competitor_brands_json');
@@ -19,7 +18,7 @@
   const btnSave = document.getElementById('btn-save');
   const btnFormNew = document.getElementById('btn-new');
   const btnDelete = document.getElementById('btn-delete');
-  const btnCreateEmpty = document.getElementById('btn-create-empty');
+  const btnNew = document.getElementById('btn-create-empty');
   const lastUpd = document.getElementById('last-updated');
 
   const toast = (msg) => {
@@ -46,16 +45,24 @@
     setDirty(true);
   }
 
-  // Session + boot
+  // ---------- BOOT ----------
   (async () => {
-    const r = await sb.auth.getSession();
-    session = r.data.session;
-    if (userEmailEl) userEmailEl.textContent = session?.user?.email || '';
-    if (!session) return;
+    try {
+      const r = await sb.auth.getSession();
+      session = r.data.session;
+      if (!session) return;
 
-    bindEvents();
-    await refreshList();
-    clearForm();
+      const emailEl = document.getElementById('user-email');
+      if (emailEl) emailEl.textContent = session.user?.email || '';
+
+      bindEvents();
+
+      await refreshProfiles(); // <-- populate dropdown
+      clearForm(); // keep blank on load
+    } catch (e) {
+      console.error('[profiles] boot error', e);
+      toast('Init failed');
+    }
   })();
 
   function bindEvents() {
@@ -64,18 +71,20 @@
       btnFormNew.onclick = (evt) => {
         evt?.preventDefault?.();
         currentId = null;
-        if (selectEl) selectEl.value = '';
         clearForm();
+        if (selectEl) selectEl.value = '';
+        if (btnDelete) btnDelete.disabled = true;
       };
     if (btnDelete) btnDelete.onclick = onDelete;
-    if (btnCreateEmpty)
-      btnCreateEmpty.onclick = (evt) => {
-        evt?.preventDefault?.();
+
+    if (btnNew)
+      btnNew.onclick = () => {
         currentId = null;
         clearForm();
         if (selectEl) selectEl.value = '';
         if (btnDelete) btnDelete.disabled = true;
       };
+
     if (selectEl)
       selectEl.onchange = async () => {
         const id = selectEl.value;
@@ -85,7 +94,7 @@
           if (btnDelete) btnDelete.disabled = true;
           return;
         }
-        currentId = String(id);
+        currentId = id;
         if (btnDelete) btnDelete.disabled = false;
         const row = await fetchOne(id);
         writeForm(row);
@@ -161,39 +170,41 @@
     setDirty(false);
   }
 
-  async function refreshList() {
+  async function refreshProfiles() {
+    console.log('[profiles] fetching dropdown options…');
     const { data, error } = await sb
       .from('client_profiles')
       .select('id, brand_name, updated_at')
       .order('brand_name', { ascending: true });
 
     if (error) {
-      console.error(error);
+      console.error('[profiles] select error', error);
       toast('Load failed');
       return;
     }
+
     allProfiles = data || [];
+    console.log('[profiles] got', allProfiles.length, 'profiles');
+
     renderSelect();
   }
 
   function renderSelect() {
-    if (!selectEl) return;
-    const prev = currentId ? String(currentId) : null;
-    const options =
+    if (!selectEl) {
+      console.warn('[profiles] selectEl not found');
+      return;
+    }
+    const prev = currentId;
+    selectEl.innerHTML =
       `<option value="">— Select a client —</option>` +
-      (allProfiles
-        .map(
-          (r) =>
-            `<option value="${r.id}">${r.brand_name || 'Untitled'}</option>`,
-        )
-        .join('') || '');
-    selectEl.innerHTML = options;
+      allProfiles
+        .map((r) => `<option value="${r.id}">${r.brand_name}</option>`)
+        .join('');
+
     if (prev && allProfiles.some((r) => String(r.id) === String(prev))) {
-      currentId = prev;
       selectEl.value = prev;
       if (btnDelete) btnDelete.disabled = false;
     } else {
-      currentId = null;
       selectEl.value = '';
       if (btnDelete) btnDelete.disabled = true;
     }
@@ -206,7 +217,7 @@
       .eq('id', id)
       .single();
     if (error) {
-      console.error(error);
+      console.error('[profiles] fetchOne error', error);
       toast('Load failed');
       return {};
     }
@@ -227,7 +238,7 @@
   }
 
   function disableActions(disabled) {
-    [btnSave, btnFormNew, btnCreateEmpty].forEach((b) => {
+    [btnSave, btnFormNew, btnNew].forEach((b) => {
       if (!b) return;
       b.disabled = !!disabled;
     });
@@ -282,23 +293,23 @@
     if (currentId) currentId = String(currentId);
 
     if (error) {
-      console.error(error);
+      console.error('[profiles] save error', error);
       toast('Save failed');
       disableActions(false);
       return;
     }
 
     toast('Saved');
-    await refreshList();
-    if (currentId && selectEl) selectEl.value = String(currentId);
+    await refreshProfiles();
+    if (currentId && selectEl) selectEl.value = currentId;
     const fresh = currentId ? await fetchOne(currentId) : null;
     if (fresh) {
       writeForm(fresh);
       if (btnDelete) btnDelete.disabled = false;
     } else {
       currentId = null;
-      clearForm();
       if (selectEl) selectEl.value = '';
+      clearForm();
     }
     disableActions(false);
   }
@@ -313,13 +324,13 @@
       .delete()
       .eq('id', currentId);
     if (error) {
-      console.error(error);
+      console.error('[profiles] delete error', error);
       toast('Delete failed');
       disableActions(false);
       return;
     }
     toast('Deleted');
-    await refreshList();
+    await refreshProfiles();
     currentId = null;
     if (selectEl) selectEl.value = '';
     clearForm();
