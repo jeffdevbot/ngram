@@ -628,13 +628,12 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             item["notes"].append("De-duplicated with suffix.")
         item["sheet_name"] = assigned
 
-    # Build workbook to a temp file on disk (constant memory mode)
+    # Build workbook to a temp file on disk
     with tempfile.NamedTemporaryFile(delete=False, suffix=".xlsx") as out_tmp:
         out_path = out_tmp.name
     with pd.ExcelWriter(
         out_path,
         engine="xlsxwriter",
-        engine_kwargs={"options": {"constant_memory": True}}
     ) as writer:
         book = writer.book
 
