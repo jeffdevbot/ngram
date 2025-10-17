@@ -21,6 +21,12 @@ body {
   min-height: 100vh;
 }
 
+body.profiles-body {
+  align-items: stretch;
+  justify-content: flex-start;
+  flex-direction: column;
+}
+
 .container {
   text-align: center;
   width: 100%;
@@ -124,6 +130,21 @@ form {
   display: block;
 }
 
+.aux-link {
+  margin-top: 1.25rem;
+}
+
+.aux-link a {
+  color: var(--ecomlabs-blue);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.aux-link a:hover,
+.aux-link a:focus {
+  text-decoration: underline;
+}
+
 /* --- Loading Overlay --- */
 #loading-overlay {
   position: fixed; inset: 0;
@@ -178,6 +199,9 @@ form {
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
+.toast[data-variant="success"] { background: #047857; }
+.toast[data-variant="error"] { background: #b91c1c; }
+
 /* --- Error box --- */
 .error {
   margin-top: 1rem;
@@ -190,7 +214,7 @@ form {
 }
 
 /* --- Text logo (fallback image) --- */
-.text-logo {
+.text-logo { 
   font-family: var(--font-family);
   font-weight: 700;
   font-size: 1.1rem;
@@ -198,6 +222,299 @@ form {
   letter-spacing: 0.2px;
 }
 .text-logo span { color: var(--ecomlabs-blue); }
+
+/* --- Profiles page --- */
+.profiles-auth-bar {
+  position: sticky;
+  top: 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 1rem 2rem;
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border-color);
+  z-index: 10;
+}
+
+.profiles-auth-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.profiles-auth-user {
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+}
+
+.profiles-signin-screen {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 2rem;
+}
+
+.profiles-signin-card header h1 {
+  font-size: 1.75rem;
+}
+
+.profiles-signin-actions {
+  display: flex;
+  gap: 1rem;
+  justify-content: flex-start;
+}
+
+.profiles-shell {
+  flex: 1;
+  width: min(1200px, 100%);
+  margin: 2rem auto;
+  display: grid;
+  grid-template-columns: minmax(260px, 320px) 1fr;
+  gap: 2rem;
+  padding: 0 2rem 3rem;
+  box-sizing: border-box;
+  align-items: start;
+}
+
+.profiles-panel-header h1 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
+}
+
+.profiles-list-panel,
+.profiles-form-panel {
+  background: #fff;
+  border-radius: var(--radius);
+  box-shadow: 0 10px 15px -3px rgba(0,0,0,0.08), 0 4px 6px -4px rgba(0,0,0,0.08);
+  border: 1px solid var(--border-color);
+  padding: 1.75rem;
+  box-sizing: border-box;
+  min-height: 520px;
+}
+
+.profiles-search {
+  margin-bottom: 1rem;
+}
+
+.profiles-search input {
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--border-color);
+  font-size: 0.95rem;
+}
+
+.profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+.profiles-list-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 2px);
+  background: #f9fafb;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.profiles-list-item:hover {
+  border-color: var(--border-color);
+  background: #eef2ff;
+}
+
+.profiles-list-item.is-selected {
+  border-color: var(--ecomlabs-blue);
+  background: rgba(0, 119, 204, 0.12);
+}
+
+.profiles-list-brand {
+  font-weight: 600;
+}
+
+.profiles-list-updated {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+}
+
+.profiles-empty {
+  margin-top: 1rem;
+  font-size: 0.95rem;
+  color: var(--text-secondary);
+}
+
+.profiles-form-panel form {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.form-field label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.form-field input[type="text"],
+.form-field input[type="search"],
+.form-field textarea {
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--border-color);
+  font-size: 0.95rem;
+  box-sizing: border-box;
+}
+
+.form-field textarea {
+  resize: vertical;
+  min-height: 140px;
+}
+
+.field-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.tag-input {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+}
+
+.tag-list.is-empty::before {
+  content: "No entries yet";
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.tag-chip {
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+  color: #0369a1;
+  border-radius: 999px;
+  padding: 0.25rem 0.6rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  cursor: pointer;
+  font-size: 0.85rem;
+}
+
+.tag-chip:hover {
+  background: #bae6fd;
+}
+
+.tag-controls {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.tag-controls input {
+  flex: 1;
+}
+
+.tag-add {
+  padding: 0.55rem 1rem;
+  border-radius: calc(var(--radius) - 2px);
+  border: 1px solid var(--border-color);
+  background: #fff;
+  cursor: pointer;
+  font-weight: 600;
+  transition: background 0.15s ease;
+}
+
+.tag-add:hover {
+  background: #f3f4f6;
+}
+
+.profiles-form-actions {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.profiles-form-actions button {
+  padding: 0.65rem 1.25rem;
+  border-radius: calc(var(--radius) - 2px);
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  background: #fff;
+}
+
+.profiles-form-actions button:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.profiles-form-actions #btn-new {
+  border-color: var(--border-color);
+}
+
+.profiles-form-actions #btn-new:hover {
+  background: #f3f4f6;
+}
+
+.danger {
+  background: #fee2e2;
+  color: #991b1b;
+  border: 1px solid #fecaca;
+}
+
+.danger:hover {
+  background: #fecaca;
+}
+
+.profiles-meta {
+  margin-top: 1rem;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  border: 0;
+}
+
+@media (max-width: 960px) {
+  body.auth-ok .profiles-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .profiles-list-panel,
+  .profiles-form-panel {
+    min-height: auto;
+  }
+
+  .profiles-list {
+    max-height: none;
+  }
+}
 
 /* --- Drag & Drop zone --- */
 .drop-zone {

@@ -375,6 +375,7 @@ def home():
       <header>
         <h1>N-Gram Processor</h1>
         <p>Upload your Search Term Report to generate an Excel file with Monogram, Bigram, and Trigram analysis for each campaign.</p>
+        <p class="aux-link"><a href="/profiles">Open Client Profile Manager</a></p>
       </header>
 
       <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
@@ -526,6 +527,11 @@ def home():
 @app.head("/")
 def home_head():
     return HTMLResponse(status_code=200)
+
+
+@app.get("/profiles")
+def profiles_page():
+    return FileResponse("static/profiles.html")
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 START_ROW = 3  # leave an extra blank line before tables

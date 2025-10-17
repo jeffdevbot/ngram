@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Ecomlabs Client Profiles</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="profiles-body">
+  <div id="auth-bar" class="profiles-auth-bar">
+    <div class="text-logo" aria-label="Ecomlabs">Ecom<span>labs</span></div>
+    <div class="profiles-auth-actions">
+      <span id="auth-user" class="profiles-auth-user"></span>
+      <button id="btn-login" type="button">Sign in</button>
+      <button id="btn-logout" type="button" style="display:none;">Sign out</button>
+    </div>
+  </div>
+
+  <section id="signin-screen" class="profiles-signin-screen">
+    <div class="card profiles-signin-card">
+      <header>
+        <h1>Ecomlabs staff only</h1>
+        <p>Please sign in with your Google Workspace account to manage client profiles.</p>
+      </header>
+      <div class="profiles-signin-actions">
+        <button id="btn-login-main" type="button" class="btn-primary">Sign in</button>
+      </div>
+    </div>
+  </section>
+
+  <main id="main-content" class="profiles-shell" style="display:none;">
+    <aside class="profiles-list-panel" aria-label="Client profiles list">
+      <header class="profiles-panel-header">
+        <h1>Client Profiles</h1>
+        <div class="profiles-search">
+          <label for="profiles-search" class="sr-only">Search brands</label>
+          <input type="search" id="profiles-search" placeholder="Search brands" autocomplete="off">
+        </div>
+      </header>
+      <div id="profiles-list" class="profiles-list" role="listbox" aria-label="Client profiles"></div>
+      <div id="profiles-empty" class="profiles-empty" hidden>No client profiles yet.</div>
+      <div id="profiles-error" class="error" hidden></div>
+    </aside>
+
+    <section class="profiles-form-panel" aria-label="Edit client profile">
+      <header class="profiles-panel-header">
+        <h1>Edit Profile</h1>
+      </header>
+      <form id="profile-form" novalidate>
+        <div class="form-field">
+          <label for="brand-name">Brand Name <span aria-hidden="true">*</span></label>
+          <input type="text" id="brand-name" name="brand_name" required placeholder="e.g. Acme" autocomplete="off">
+          <p class="field-hint" id="brand-name-hint">Brand names must be unique.</p>
+        </div>
+
+        <div class="form-field">
+          <label>Competitor Brands</label>
+          <div class="tag-input" data-field="competitor_brands">
+            <div class="tag-list" id="competitor-tags"></div>
+            <div class="tag-controls">
+              <input type="text" id="competitor-input" placeholder="Add brand" autocomplete="off">
+              <button type="button" class="tag-add" data-target="competitor_brands">Add</button>
+            </div>
+          </div>
+          <input type="hidden" id="competitor-hidden" name="competitor_brands" value="[]">
+        </div>
+
+        <div class="form-field">
+          <label>Product Uses</label>
+          <div class="tag-input" data-field="product_uses">
+            <div class="tag-list" id="uses-tags"></div>
+            <div class="tag-controls">
+              <input type="text" id="uses-input" placeholder="Add product use" autocomplete="off">
+              <button type="button" class="tag-add" data-target="product_uses">Add</button>
+            </div>
+          </div>
+          <input type="hidden" id="uses-hidden" name="product_uses" value="[]">
+        </div>
+
+        <div class="form-field">
+          <label>Auto-Negate Terms</label>
+          <div class="tag-input" data-field="auto_negate_terms">
+            <div class="tag-list" id="negate-tags"></div>
+            <div class="tag-controls">
+              <input type="text" id="negate-input" placeholder="Add term" autocomplete="off">
+              <button type="button" class="tag-add" data-target="auto_negate_terms">Add</button>
+            </div>
+          </div>
+          <input type="hidden" id="negate-hidden" name="auto_negate_terms" value="[]">
+        </div>
+
+        <div class="form-field">
+          <label for="notes">Notes</label>
+          <textarea id="notes" name="notes" rows="5" placeholder="Internal notes"></textarea>
+        </div>
+
+        <div class="profiles-form-actions">
+          <button type="button" id="btn-save" class="btn-primary">Save</button>
+          <button type="button" id="btn-new">New</button>
+          <button type="button" id="btn-delete" class="danger" disabled>Delete</button>
+        </div>
+      </form>
+      <p id="profile-meta" class="profiles-meta" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" aria-live="polite"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <script>
+    window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
+    window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE2ODU5MTA0MTksImV4cCI6MjAwMTQ4NjQxOX0.k1flAv3d5C57y6BkF6LG_TpSbb83-QGM_R3_J45pysY";
+  </script>
+  <script src="/static/js/auth.js"></script>
+  <script src="/static/profiles.js" defer></script>
+</body>
+</html>
