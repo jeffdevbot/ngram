@@ -5,8 +5,7 @@
     window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
 
   // Elements
-  const listEl = document.getElementById('profiles-list');
-  const searchEl = document.getElementById('profiles-search');
+  const selectEl = document.getElementById('profile-select');
   const brandEl = document.getElementById('brand_name');
   const notesEl = document.getElementById('notes');
   const formEl = document.getElementById('profile-form');
@@ -18,7 +17,7 @@
   initTagInput('auto_term', 'auto_negate_terms_json');
 
   const btnSave = document.getElementById('btn-save');
-  const btnNew = document.getElementById('btn-new');
+  const btnFormNew = document.getElementById('btn-new');
   const btnDelete = document.getElementById('btn-delete');
   const btnCreateEmpty = document.getElementById('btn-create-empty');
   const lastUpd = document.getElementById('last-updated');
@@ -47,15 +46,6 @@
     setDirty(true);
   }
 
-  function debounce(fn, wait = 0) {
-    let timeout;
-    return function (...args) {
-      const ctx = this;
-      clearTimeout(timeout);
-      timeout = setTimeout(() => fn.apply(ctx, args), wait);
-    };
-  }
-
   // Session + boot
   (async () => {
     const r = await sb.auth.getSession();
@@ -70,24 +60,52 @@
 
   function bindEvents() {
     if (btnSave) btnSave.onclick = onSave;
-    if (btnNew) btnNew.onclick = handleNew;
+    if (btnFormNew)
+      btnFormNew.onclick = (evt) => {
+        evt?.preventDefault?.();
+        currentId = null;
+        if (selectEl) selectEl.value = '';
+        clearForm();
+      };
     if (btnDelete) btnDelete.onclick = onDelete;
-    if (btnCreateEmpty) btnCreateEmpty.onclick = handleNew;
+    if (btnCreateEmpty)
+      btnCreateEmpty.onclick = (evt) => {
+        evt?.preventDefault?.();
+        currentId = null;
+        clearForm();
+        if (selectEl) selectEl.value = '';
+        if (btnDelete) btnDelete.disabled = true;
+      };
+    if (selectEl)
+      selectEl.onchange = async () => {
+        const id = selectEl.value;
+        if (!id) {
+          currentId = null;
+          clearForm();
+          if (btnDelete) btnDelete.disabled = true;
+          return;
+        }
+        currentId = String(id);
+        if (btnDelete) btnDelete.disabled = false;
+        const row = await fetchOne(id);
+        writeForm(row);
+      };
     if (formEl) formEl.addEventListener('submit', (evt) => evt.preventDefault());
     if (formEl) {
       formEl.addEventListener('input', markDirty, true);
       formEl.addEventListener('change', markDirty, true);
     }
 
-    if (searchEl) {
-      const debouncedRender = debounce(() => renderList(), 200);
-      searchEl.addEventListener('input', debouncedRender);
-    }
-
     window.addEventListener('keydown', (evt) => {
-      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 's') {
+      const key = evt.key.toLowerCase();
+      if ((evt.metaKey || evt.ctrlKey) && key === 's') {
         evt.preventDefault();
         onSave();
+      }
+      if ((evt.metaKey || evt.ctrlKey) && key === 'k') {
+        evt.preventDefault();
+        selectEl?.focus({ preventScroll: true });
+        selectEl?.showPicker?.();
       }
     });
 
@@ -155,45 +173,30 @@
       return;
     }
     allProfiles = data || [];
-    renderList();
+    renderSelect();
   }
 
-  function renderList() {
-    if (!listEl) return;
-    const q = (searchEl?.value || '').toLowerCase();
-    const rows = allProfiles.filter((r) =>
-      (r.brand_name || '').toLowerCase().includes(q),
-    );
-    listEl.innerHTML =
-      rows
-        .map((r) => {
-          const isActive = String(r.id) === String(currentId);
-          const updatedLabel = r.updated_at
-            ? `Updated ${new Date(r.updated_at).toLocaleDateString()}`
-            : 'Not updated yet';
-          return `
-    <button class="list-item ${isActive ? 'is-active' : ''}" data-id="${r.id}"
-      style="display:flex; flex-direction:column; width:100%; text-align:left; padding:8px 10px; border:1px solid #eee; border-radius:8px; margin-bottom:6px; line-height:1.2">
-      <span>${r.brand_name || 'Untitled'}</span>
-      <span style="font-size:11px; color:#98a2b3">${updatedLabel}</span>
-    </button>
-  `;
-        })
-        .join('') || `<div style="color:#98a2b3">No client profiles yet.</div>`;
-
-    listEl.querySelectorAll('[data-id]').forEach((btn) => {
-      btn.onclick = async () => {
-        const id = btn.getAttribute('data-id');
-        if (!id) return;
-        currentId = id;
-        if (btnDelete) btnDelete.disabled = false;
-        const fresh = await fetchOne(id);
-        writeForm(fresh);
-        renderList();
-      };
-    });
-
-    if (btnDelete) btnDelete.disabled = !currentId;
+  function renderSelect() {
+    if (!selectEl) return;
+    const prev = currentId ? String(currentId) : null;
+    const options =
+      `<option value="">— Select a client —</option>` +
+      (allProfiles
+        .map(
+          (r) =>
+            `<option value="${r.id}">${r.brand_name || 'Untitled'}</option>`,
+        )
+        .join('') || '');
+    selectEl.innerHTML = options;
+    if (prev && allProfiles.some((r) => String(r.id) === String(prev))) {
+      currentId = prev;
+      selectEl.value = prev;
+      if (btnDelete) btnDelete.disabled = false;
+    } else {
+      currentId = null;
+      selectEl.value = '';
+      if (btnDelete) btnDelete.disabled = true;
+    }
   }
 
   async function fetchOne(id) {
@@ -211,7 +214,6 @@
   }
 
   function clearForm() {
-    currentId = null;
     if (btnDelete) btnDelete.disabled = true;
     writeForm({
       brand_name: '',
@@ -224,21 +226,14 @@
     });
   }
 
-  function handleNew(evt) {
-    evt?.preventDefault?.();
-    clearForm();
-    renderList();
-  }
-
   function disableActions(disabled) {
-    [btnSave, btnNew, btnDelete].forEach((b) => {
+    [btnSave, btnFormNew, btnCreateEmpty].forEach((b) => {
       if (!b) return;
-      if (b === btnDelete) {
-        b.disabled = disabled || !currentId;
-      } else {
-        b.disabled = !!disabled;
-      }
+      b.disabled = !!disabled;
     });
+    if (btnDelete) {
+      btnDelete.disabled = !!disabled || !currentId;
+    }
   }
 
   async function onSave(evt) {
@@ -273,16 +268,18 @@
           .eq('id', existing.data.id)
           .select()
           .single());
-        currentId = existing.data.id;
+        currentId = existing.data.id ? String(existing.data.id) : null;
       } else {
         ({ data, error } = await sb
           .from('client_profiles')
           .insert(payload)
           .select()
           .single());
-        currentId = data?.id || null;
+        currentId = data?.id ? String(data.id) : null;
       }
     }
+
+    if (currentId) currentId = String(currentId);
 
     if (error) {
       console.error(error);
@@ -293,10 +290,15 @@
 
     toast('Saved');
     await refreshList();
-    if (currentId) {
-      const fresh = await fetchOne(currentId);
+    if (currentId && selectEl) selectEl.value = String(currentId);
+    const fresh = currentId ? await fetchOne(currentId) : null;
+    if (fresh) {
       writeForm(fresh);
       if (btnDelete) btnDelete.disabled = false;
+    } else {
+      currentId = null;
+      clearForm();
+      if (selectEl) selectEl.value = '';
     }
     disableActions(false);
   }
@@ -318,8 +320,9 @@
     }
     toast('Deleted');
     await refreshList();
+    currentId = null;
+    if (selectEl) selectEl.value = '';
     clearForm();
-    renderList();
     disableActions(false);
   }
 
