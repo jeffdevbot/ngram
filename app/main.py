@@ -1,7 +1,10 @@
+import json
 import logging
 import os
 import hashlib
 from datetime import datetime
+from pathlib import Path
+
 from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -32,12 +35,23 @@ SUPABASE_JWT_AUDIENCE = "authenticated"
 SUPABASE_ISS = "https://iqkmygvncovwdxagewal.supabase.co/auth/v1"
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_SERVICE_ROLE = os.getenv("SUPABASE_SERVICE_ROLE")
+SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
 ENABLE_USAGE_LOGGING = os.getenv("ENABLE_USAGE_LOGGING", "0") == "1"
 _supabase = (
     create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE)
     if ENABLE_USAGE_LOGGING and SUPABASE_URL and SUPABASE_SERVICE_ROLE
     else None
 )
+
+STATIC_DIR = Path("static")
+PROFILES_TEMPLATE = (STATIC_DIR / "profiles.html").read_text(encoding="utf-8")
+
+
+def _inject_supabase_config(html: str) -> str:
+    return (
+        html.replace("{{SUPABASE_URL}}", SUPABASE_URL or "")
+        .replace("{{SUPABASE_ANON_KEY}}", SUPABASE_ANON_KEY or "")
+    )
 
 
 def log_usage_async(payload: dict):
@@ -338,7 +352,7 @@ def color_for_category(category_key: str) -> str:
 # ── UI ─────────────────────────────────────────────────────────────────────────
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return """
+    html = r"""
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -505,23 +519,28 @@ def home():
   });
 
   updateUIForFile();
-</script>
-
-  <!-- Supabase UMD (exposes global `window.supabase`) -->
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-
-  <!-- Supabase project config -->
-  <script>
-    window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
-    window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjAwMDAyNzAsImV4cCI6MjA3NTU3NjI3MH0.uFd4P-OiHDmczc67XkK1b3Y364jkXZE89lWBKY8rdtQ";
   </script>
 
-  <!-- Auth logic (depends on UMD + config above) -->
-  <script src="/static/js/auth.js"></script>
+  <!-- ✅ Load Supabase JS v2 from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- ✅ Inject environment variables -->
+  <script>
+    window.SUPABASE_URL = __SUPABASE_URL__;
+    window.SUPABASE_ANON_KEY = __SUPABASE_ANON_KEY__;
+  </script>
+
+  <!-- ✅ Load auth and page logic AFTER Supabase -->
+  <script src="/auth.js"></script>
 
 </body>
 </html>
     """
+
+    return (
+        html.replace("__SUPABASE_URL__", json.dumps(SUPABASE_URL or ""))
+        .replace("__SUPABASE_ANON_KEY__", json.dumps(SUPABASE_ANON_KEY or ""))
+    )
 
 
 @app.head("/")
@@ -529,9 +548,19 @@ def home_head():
     return HTMLResponse(status_code=200)
 
 
-@app.get("/profiles")
+@app.get("/profiles", response_class=HTMLResponse)
 def profiles_page():
-    return FileResponse("static/profiles.html")
+    return _inject_supabase_config(PROFILES_TEMPLATE)
+
+
+@app.get("/auth.js")
+def auth_js():
+    return FileResponse(STATIC_DIR / "js" / "auth.js")
+
+
+@app.get("/profiles.js")
+def profiles_js():
+    return FileResponse(STATIC_DIR / "profiles.js")
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 START_ROW = 3  # leave an extra blank line before tables

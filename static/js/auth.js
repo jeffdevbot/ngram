@@ -1,5 +1,10 @@
 // auth.js — handles Supabase auth and attaches JWT to uploads
+if (!window.supabase) {
+  throw new Error("Supabase library not loaded. Ensure it is included before auth.js");
+}
+
 const sb = window.supabase.createClient(window.SUPABASE_URL, window.SUPABASE_ANON_KEY);
+window.sb = sb;
 
 const elUser = document.getElementById("auth-user");
 const btnLogin = document.getElementById("btn-login");

@@ -109,12 +109,17 @@
 
   <div id="toast" class="toast" aria-live="polite"></div>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+  <!-- ✅ Load Supabase JS v2 from CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- ✅ Inject environment variables -->
   <script>
-    window.SUPABASE_URL = "https://iqkmygvncovwdxagewal.supabase.co";
-    window.SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Imlxa215Z3ZuY292d2R4YWdld2FsIiwicm9sZSI6ImFub24iLCJpYXQiOjE2ODU5MTA0MTksImV4cCI6MjAwMTQ4NjQxOX0.k1flAv3d5C57y6BkF6LG_TpSbb83-QGM_R3_J45pysY";
+    window.SUPABASE_URL = "{{SUPABASE_URL}}";         // Render injects these
+    window.SUPABASE_ANON_KEY = "{{SUPABASE_ANON_KEY}}";
   </script>
-  <script src="/static/js/auth.js"></script>
-  <script src="/static/profiles.js" defer></script>
+
+  <!-- ✅ Load auth and page logic AFTER Supabase -->
+  <script src="/auth.js"></script>
+  <script src="/profiles.js" defer></script>
 </body>
 </html>

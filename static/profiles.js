@@ -1,11 +1,11 @@
 (function () {
-  const supabaseClient = window.sb ?? (typeof sb !== "undefined" ? sb : null);
-  if (!supabaseClient) {
+  const sb = window.sb;
+  if (!sb) {
     console.error("Supabase client not found");
     return;
   }
 
-  const client = supabaseClient;
+  const client = sb;
 
   const state = {
     session: null,
