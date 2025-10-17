@@ -569,6 +569,161 @@ def profiles_js():
 
 # ── Processing ─────────────────────────────────────────────────────────────────
 START_ROW = 3  # leave an extra blank line before tables
+MONO_START_COL = 0
+BIGRAM_START_COL = 13
+TRIGRAM_START_COL = 26
+TERMS_START_COL = 39
+AX_COL_IDX = 49
+AY_COL_IDX = 50
+AZ_COL_IDX = 51
+
+EXPECTED_NGRAM_COLUMNS = [
+    "N-gram",
+    "Impression",
+    "Click",
+    "Spend",
+    "Order 14d",
+    "Sales 14d",
+    "CTR",
+    "CVR",
+    "CPC",
+    "ACOS",
+    "NE/NP",
+    "Comments",
+]
+
+EXPECTED_TERM_COLUMNS = [
+    "Search Term",
+    "Impression",
+    "Click",
+    "Spend",
+    "Order 14d",
+    "Sales 14d",
+    "NE/NP",
+    "Comments",
+    "Label",
+    "Reason",
+]
+
+
+def write_pretty_table(
+    ws,
+    start_col: int,
+    title: str,
+    dfx: pd.DataFrame,
+    *,
+    table_formats: dict,
+):
+    header_fmt = table_formats["header"]
+    grey_hdr_fmt = table_formats["grey_header"]
+    title_fmt = table_formats["title"]
+    pct_fmt = table_formats["pct"]
+    two_dec_fmt = table_formats["two_dec"]
+
+    ws.write(START_ROW + 0, start_col, title, title_fmt)
+    cols = list(dfx.columns)
+    for j, col in enumerate(cols):
+        fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
+        ws.write(START_ROW + 2, start_col + j, col, fmt)
+    for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
+        for j, val in enumerate(row):
+            col_name = cols[j]
+            if col_name in ("CTR", "CVR", "ACOS"):
+                num_val = 0.0 if pd.isna(val) else float(val or 0)
+                ws.write_number(i, start_col + j, num_val, pct_fmt)
+            elif col_name == "CPC":
+                num_val = 0.0 if pd.isna(val) else float(val or 0)
+                ws.write_number(i, start_col + j, num_val, two_dec_fmt)
+            else:
+                ws.write(i, start_col + j, val)
+    return start_col + len(cols) + 1
+
+
+def write_campaign_sheet(
+    ws,
+    df_mono: pd.DataFrame,
+    df_bi: pd.DataFrame,
+    df_tri: pd.DataFrame,
+    df_terms: pd.DataFrame,
+    *,
+    table_formats: dict,
+):
+    if list(df_mono.columns) != EXPECTED_NGRAM_COLUMNS:
+        raise ValueError("Monogram columns drifted; expected stable layout")
+    if list(df_bi.columns) != EXPECTED_NGRAM_COLUMNS:
+        raise ValueError("Bigram columns drifted; expected stable layout")
+    if list(df_tri.columns) != EXPECTED_NGRAM_COLUMNS:
+        raise ValueError("Trigram columns drifted; expected stable layout")
+    if list(df_terms.columns) != EXPECTED_TERM_COLUMNS:
+        raise ValueError("Search Term columns drifted; expected stable layout")
+
+    next_col = write_pretty_table(
+        ws,
+        MONO_START_COL,
+        "Monogram",
+        df_mono,
+        table_formats=table_formats,
+    )
+    if next_col != BIGRAM_START_COL:
+        raise AssertionError("Monogram table width drifted from expected anchor")
+
+    next_col = write_pretty_table(
+        ws,
+        BIGRAM_START_COL,
+        "Bigram",
+        df_bi,
+        table_formats=table_formats,
+    )
+    if next_col != TRIGRAM_START_COL:
+        raise AssertionError("Bigram table width drifted from expected anchor")
+
+    next_col = write_pretty_table(
+        ws,
+        TRIGRAM_START_COL,
+        "Trigram",
+        df_tri,
+        table_formats=table_formats,
+    )
+    if next_col != TERMS_START_COL:
+        raise AssertionError("Trigram table width drifted from expected anchor")
+
+    write_pretty_table(
+        ws,
+        TERMS_START_COL,
+        "Search Term",
+        df_terms,
+        table_formats=table_formats,
+    )
+
+    list_header_fmt = table_formats["grey_header"]
+    ws.write(START_ROW + 2, AX_COL_IDX, "Monogram", list_header_fmt)
+    ws.write(START_ROW + 2, AY_COL_IDX, "Bigram", list_header_fmt)
+    ws.write(START_ROW + 2, AZ_COL_IDX, "Trigram", list_header_fmt)
+
+    first_data_excel_row = START_ROW + 4
+    for r_i in range(len(df_mono)):
+        excel_row = first_data_excel_row + r_i
+        ws.write_formula(
+            (START_ROW + 3) + r_i,
+            MONO_START_COL + 10,
+            f"=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),\"NP\",\"\")",
+        )
+    for r_i in range(len(df_bi)):
+        excel_row = first_data_excel_row + r_i
+        ws.write_formula(
+            (START_ROW + 3) + r_i,
+            BIGRAM_START_COL + 10,
+            f"=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),\"NP\",\"\")",
+        )
+    for r_i in range(len(df_tri)):
+        excel_row = first_data_excel_row + r_i
+        ws.write_formula(
+            (START_ROW + 3) + r_i,
+            TRIGRAM_START_COL + 10,
+            f"=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),\"NP\",\"\")",
+        )
+
+    ws.set_column(AX_COL_IDX, AZ_COL_IDX, 24)
 
 @app.post("/process")
 async def process_report(
@@ -636,26 +791,26 @@ async def process_report(
         bi = build_ngram(sub, 2)
         tri = build_ngram(sub, 3)
 
-        raw = sub.rename(columns={"Query": "Search Term"})[
+        df_terms = sub.rename(columns={"Query": "Search Term"})[
             ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
         ].copy()
-        raw["NE/NP"] = ""
-        raw["Comments"] = ""
-        raw["Label"] = ""
-        raw["Reason"] = ""
+        df_terms["NE/NP"] = ""
+        df_terms["Comments"] = ""
+        df_terms["Label"] = ""
+        df_terms["Reason"] = ""
 
         if profile and brand_key:
             labels: list[str] = []
             reasons: list[str] = []
-            for term in raw["Search Term"].tolist():
+            for term in df_terms["Search Term"].tolist():
                 label, reason = classify_cached(brand_key, term, profile)
                 labels.append(label)
                 reasons.append(reason)
-            raw["Label"] = labels
-            raw["Reason"] = reasons
-            raw["NE/NP"] = ["NP" if label == "Competitor" else "" for label in labels]
+            df_terms["Label"] = labels
+            df_terms["Reason"] = reasons
+            df_terms["NE/NP"] = ["NP" if label == "Competitor" else "" for label in labels]
 
-        raw = raw[
+        df_terms = df_terms[
             [
                 "Search Term",
                 "Impression",
@@ -677,7 +832,7 @@ async def process_report(
             notes.append("Bigram table has no rows.")
         if tri.empty:
             notes.append("Trigram table has no rows.")
-        if raw.empty:
+        if df_terms.empty:
             notes.append("Search Term table has no rows.")
 
         campaign_items.append(
@@ -688,7 +843,7 @@ async def process_report(
                 "mono": mono,
                 "bi": bi,
                 "tri": tri,
-                "raw": raw,
+                "terms": df_terms,
                 "notes": notes,
             }
         )
@@ -733,23 +888,13 @@ async def process_report(
         wrap_fmt = book.add_format({"text_wrap": True})
         back_fmt = book.add_format({"color": "#666666", "italic": True, "underline": 1})
 
-        def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
-            ws.write(START_ROW + 0, start_col, title, title_fmt)
-            cols = list(dfx.columns)
-            for j, col in enumerate(cols):
-                fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
-                ws.write(START_ROW + 2, start_col + j, col, fmt)
-            for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
-                for j, val in enumerate(row):
-                    col_name = cols[j]
-                    if col_name in ("CTR", "CVR", "ACOS"):
-                        ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
-                    elif col_name == "CPC":
-                        ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
-                    else:
-                        ws.write(i, start_col + j, val)
-            data_first_excel_row = (START_ROW + 3) + 1
-            return start_col + len(cols) + 1, data_first_excel_row
+        table_formats = {
+            "header": header_fmt,
+            "grey_header": grey_hdr_fmt,
+            "title": title_fmt,
+            "pct": pct_fmt,
+            "two_dec": two_dec_fmt,
+        }
 
         summary_ws = book.add_worksheet("Summary")
         writer.sheets["Summary"] = summary_ws
@@ -814,7 +959,7 @@ async def process_report(
             # B: Category (colored cell)
             summary_ws.write(row, 1, cat_raw, cat_fmt)
             # C–F: counts
-            summary_ws.write_number(row, 2, len(item["raw"]), count_center)
+            summary_ws.write_number(row, 2, len(item["terms"]), count_center)
             summary_ws.write_number(row, 3, len(item["mono"]), count_center)
             summary_ws.write_number(row, 4, len(item["bi"]), count_center)
             summary_ws.write_number(row, 5, len(item["tri"]), count_center)
@@ -837,45 +982,14 @@ async def process_report(
             ws.set_row(0, 24)
             ws.set_column(1, 1, 60)
 
-            col = 0
-            col, _ = write_pretty_table(ws, col, "Monogram", item["mono"])
-            mono_start_col = 0
-
-            col, _ = write_pretty_table(ws, col, "Bigram", item["bi"])
-            bigram_start_col = 13
-
-            col, _ = write_pretty_table(ws, col, "Trigram", item["tri"])
-            trigram_start_col = 26
-
-            col, _ = write_pretty_table(ws, col, "Search Term", item["raw"])
-
-            placeholder_start = col + 1
-            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)
-            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram", bold_fmt)
-            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram", bold_fmt)
-
-            first_data_excel_row = START_ROW + 4
-            for r_i in range(len(item["mono"])):
-                excel_row = first_data_excel_row + r_i
-                ws.write_formula(
-                    (START_ROW + 3) + r_i,
-                    mono_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),\"NP\",\"\")",
-                )
-            for r_i in range(len(item["bi"])):
-                excel_row = first_data_excel_row + r_i
-                ws.write_formula(
-                    (START_ROW + 3) + r_i,
-                    bigram_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),\"NP\",\"\")",
-                )
-            for r_i in range(len(item["tri"])):
-                excel_row = first_data_excel_row + r_i
-                ws.write_formula(
-                    (START_ROW + 3) + r_i,
-                    trigram_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),\"NP\",\"\")",
-                )
+            write_campaign_sheet(
+                ws,
+                item["mono"],
+                item["bi"],
+                item["tri"],
+                item["terms"],
+                table_formats=table_formats,
+            )
 
             ws.set_zoom(110)
 
