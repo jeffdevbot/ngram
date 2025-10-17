@@ -1,17 +1,17 @@
 # Ecomlabs N-Gram Processor (FastAPI)
 
-A FastAPI service that accepts BackView Search Term Reports, verifies Supabase-authenticated uploads, and produces Excel workbooks with n-gram analysis per campaign. The UI is a static page served from `/` with Supabase OAuth guarding uploads and streaming downloads via `authorizedUpload()`.
+A FastAPI service that accepts BackView Search Term Reports, verifies Supabase-authenticated uploads, and produces Excel workbooks with n-gram analysis per campaign. The UI is a static page served from `/` with Supabase OAuth guarding uploads and streaming downloads via `authorizedUpload()`. A companion `/profiles` route exposes a Supabase-backed client profile manager for capturing brand context (competitors, product uses, auto-negate terms, and notes) used by the Ecomlabs team.
 
 ## Authentication
 - Google OAuth is handled by Supabase (hosted project: `iqkmygvncovwdxagewal`).
 - Only members of the `ecomlabs.ca` Google Workspace can sign in.
-- The bundled UI (`GET /`) loads Supabase JS v2.45.4 (UMD), exchanges the PKCE code for a session, and sends the access token in the `Authorization: Bearer <JWT>` header via `authorizedUpload()`.
+- The bundled UI pages (`GET /` and `GET /profiles`) load Supabase JS v2.45.4 (UMD), exchange the PKCE code for a session, and send the access token in the `Authorization: Bearer <JWT>` header via `authorizedUpload()` or direct Supabase queries.
 - Backend validation depends on the Supabase project settings:
   - `SUPABASE_JWT_SECRET` – copy from **Supabase → Settings → API → JWT Secret** (required; requests fail if unset).
   - `SUPABASE_JWT_AUDIENCE` – constant `authenticated`.
   - `SUPABASE_ISS` – constant `https://iqkmygvncovwdxagewal.supabase.co/auth/v1`.
 
-The HTML template embeds `window.SUPABASE_URL` and `window.SUPABASE_ANON_KEY`. Update those values if the Supabase project changes.
+Both HTML templates embed `window.SUPABASE_URL` and `window.SUPABASE_ANON_KEY`. Update those values if the Supabase project changes.
 
 If `SUPABASE_JWT_SECRET` is missing, `/process` raises `RuntimeError("SUPABASE_JWT_SECRET not set")` before handling uploads.
 
@@ -19,12 +19,39 @@ If `SUPABASE_JWT_SECRET` is missing, `/process` raises `RuntimeError("SUPABASE_J
 | Name | Required | Description |
 | --- | --- | --- |
 | `SUPABASE_JWT_SECRET` | ✅ | JWT secret used to verify Supabase access tokens. |
+| `SUPABASE_URL` | ✅ | Supabase project URL injected into the upload UI and `/profiles` manager. |
+| `SUPABASE_ANON_KEY` | ✅ | Supabase anon key injected into the upload UI and `/profiles` manager. |
 | `ALLOWED_ORIGINS` | Optional | Comma-separated override for the default allowed origins (`https://ngram.ecomlabs.ca`, `https://ngram-dev.onrender.com`, `https://ecomlabs-ngram.onrender.com`). |
 | `ENABLE_USAGE_LOGGING` | Optional | Set to `1` to log successful runs to Supabase (`usage_events` table). Requires the variables below. |
-| `SUPABASE_URL` | Conditional | Supabase service URL used for telemetry inserts when logging is enabled. |
 | `SUPABASE_SERVICE_ROLE` | Conditional | Service-role key used for telemetry inserts when logging is enabled. |
 
-When `ENABLE_USAGE_LOGGING=1`, the app writes a fire-and-forget row containing run metadata via Supabase’s Python client. Without the optional variables, telemetry is skipped silently.
+When `SUPABASE_URL` or `SUPABASE_ANON_KEY` are missing, both UI pages render but Supabase authentication fails before any uploads or profile edits can occur. When `ENABLE_USAGE_LOGGING=1`, the app writes a fire-and-forget row containing run metadata via Supabase’s Python client. Without the optional variables, telemetry is skipped silently.
+
+## Client Profile Manager (`/profiles`)
+- Protected by the same Supabase Google OAuth flow as the upload UI.
+- Shows the signed-in user in the header and reuses the global sign-in/out buttons from `static/js/auth.js`.
+- Renders a searchable dropdown of rows from the Supabase `client_profiles` table and enables create, update, and delete actions without page reloads.
+- Supports quick-add tag chips for **Competitor Brands**, **Product Uses**, and **Auto-Negate Terms** (stored as text arrays). Notes are stored as free-form text, and `updated_by` captures the signed-in user’s email.
+- Provides keyboard shortcuts:
+  - <kbd>⌘/Ctrl</kbd> + <kbd>S</kbd> saves the active profile.
+  - <kbd>⌘/Ctrl</kbd> + <kbd>K</kbd> focuses the client selector and opens the browser’s native picker.
+- Prompts before unloading the page when unsaved changes exist and disables destructive actions while Supabase mutations are pending.
+
+### Supabase table requirements
+Create a `client_profiles` table with the following columns (types shown as Supabase/Postgres suggestions):
+
+| Column | Type | Notes |
+| --- | --- | --- |
+| `id` | `uuid` (default `gen_random_uuid()`) | Primary key referenced by the dropdown. |
+| `brand_name` | `text` | Must be unique; duplicate saves overwrite the existing row. |
+| `competitor_brands` | `text[]` | Optional list captured by the chips UI. |
+| `product_uses` | `text[]` | Optional list captured by the chips UI. |
+| `auto_negate_terms` | `text[]` | Optional list captured by the chips UI. |
+| `notes` | `text` | Optional analyst notes. |
+| `updated_at` | `timestamptz` (default `now()`) | Displayed to users after each mutation. |
+| `updated_by` | `text` | Populated with the signed-in user’s email. |
+
+Enable Row Level Security and add a policy allowing authenticated users to select/insert/update/delete their rows. The page interacts directly with Supabase from the browser, so ensure the anon key retains the necessary permissions for these operations.
 
 ## Input expectations
 - Upload a **BackView Search Term Report** (`.xlsx`, `.xls`, or `.csv`).
@@ -89,8 +116,17 @@ curl -X POST \
 ### `GET /`
 - **Description:** Returns the HTML upload interface with drag-and-drop support, Supabase configuration, drag-and-drop fallback for browsers without `DataTransfer`, and the `static/js/auth.js` helper that guards uploads behind Google sign-in.
 
+### `GET /profiles`
+- **Description:** Serves the client profile manager UI that reads/writes Supabase `client_profiles` rows with in-browser Supabase JS calls. Requires login and the presence of `SUPABASE_URL`/`SUPABASE_ANON_KEY`.
+
+### `GET /auth.js`
+- **Description:** Shared Supabase auth helper script loaded by both HTML pages. Handles PKCE sign-in, session restoration, toasts, and sign-out (local + best-effort global).
+
 ### `GET /healthz`
 - **Description:** Health check endpoint that returns service status and version.
+
+### `GET /profiles.js`
+- **Description:** Client-side logic for the profile manager: fetches dropdown data, debounces mutations, handles chip inputs, and wires keyboard shortcuts.
 
 Example command (local server):
 ```bash
