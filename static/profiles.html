@@ -51,45 +51,42 @@
       </header>
       <form id="profile-form" novalidate>
         <div class="form-field">
-          <label for="brand-name">Brand Name <span aria-hidden="true">*</span></label>
-          <input type="text" id="brand-name" name="brand_name" required placeholder="e.g. Acme" autocomplete="off">
+          <label for="brand_name">Brand Name <span aria-hidden="true">*</span></label>
+          <input type="text" id="brand_name" name="brand_name" required placeholder="e.g. Acme" autocomplete="off">
           <p class="field-hint" id="brand-name-hint">Brand names must be unique.</p>
         </div>
 
         <div class="form-field">
           <label>Competitor Brands</label>
           <div class="tag-input" data-field="competitor_brands">
-            <div class="tag-list" id="competitor-tags"></div>
+            <div class="tag-list" id="competitor_chips"></div>
             <div class="tag-controls">
-              <input type="text" id="competitor-input" placeholder="Add brand" autocomplete="off">
-              <button type="button" class="tag-add" data-target="competitor_brands">Add</button>
+              <input type="text" id="competitor_input" placeholder="Add brand" autocomplete="off">
+              <button type="button" id="competitor_add" class="tag-add" data-target="competitor_brands">Add</button>
             </div>
           </div>
-          <input type="hidden" id="competitor-hidden" name="competitor_brands" value="[]">
         </div>
 
         <div class="form-field">
           <label>Product Uses</label>
           <div class="tag-input" data-field="product_uses">
-            <div class="tag-list" id="uses-tags"></div>
+            <div class="tag-list" id="product_use_chips"></div>
             <div class="tag-controls">
-              <input type="text" id="uses-input" placeholder="Add product use" autocomplete="off">
-              <button type="button" class="tag-add" data-target="product_uses">Add</button>
+              <input type="text" id="product_use_input" placeholder="Add product use" autocomplete="off">
+              <button type="button" id="product_use_add" class="tag-add" data-target="product_uses">Add</button>
             </div>
           </div>
-          <input type="hidden" id="uses-hidden" name="product_uses" value="[]">
         </div>
 
         <div class="form-field">
           <label>Auto-Negate Terms</label>
           <div class="tag-input" data-field="auto_negate_terms">
-            <div class="tag-list" id="negate-tags"></div>
+            <div class="tag-list" id="auto_term_chips"></div>
             <div class="tag-controls">
-              <input type="text" id="negate-input" placeholder="Add term" autocomplete="off">
-              <button type="button" class="tag-add" data-target="auto_negate_terms">Add</button>
+              <input type="text" id="auto_term_input" placeholder="Add term" autocomplete="off">
+              <button type="button" id="auto_term_add" class="tag-add" data-target="auto_negate_terms">Add</button>
             </div>
           </div>
-          <input type="hidden" id="negate-hidden" name="auto_negate_terms" value="[]">
         </div>
 
         <div class="form-field">
@@ -97,17 +94,21 @@
           <textarea id="notes" name="notes" rows="5" placeholder="Internal notes"></textarea>
         </div>
 
-        <div class="profiles-form-actions">
-          <button type="button" id="btn-save" class="btn-primary">Save</button>
-          <button type="button" id="btn-new">New</button>
-          <button type="button" id="btn-delete" class="danger" disabled>Delete</button>
+        <div class="actions" style="display:flex; gap:.5rem; align-items:center; margin-top:12px">
+          <button id="btn-save" class="btn btn-primary">Save</button>
+          <button id="btn-new"  class="btn">New</button>
+          <button id="btn-delete" class="btn btn-danger" disabled>Delete</button>
+          <span id="last-updated" style="margin-left:auto; font-size:12px; color:#667085"></span>
         </div>
+
+        <input type="hidden" id="competitor_brands_json" />
+        <input type="hidden" id="product_uses_json" />
+        <input type="hidden" id="auto_negate_terms_json" />
       </form>
-      <p id="profile-meta" class="profiles-meta" aria-live="polite"></p>
     </section>
   </main>
 
-  <div id="toast" class="toast" aria-live="polite"></div>
+  <div id="toast" class="toast" style="display:none; position:fixed; bottom:16px; left:50%; transform:translateX(-50%); background:#111; color:#fff; padding:8px 12px; border-radius:8px"></div>
 
   <!-- ✅ Load Supabase JS v2 from CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
