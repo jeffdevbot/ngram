@@ -5,7 +5,7 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Form
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -16,6 +16,10 @@ import pandas as pd
 import numpy as np
 import io, re
 import time, tempfile, gc
+
+from .profiles import BrandProfile, get_profile
+from .routes_classify import router as classify_router
+from .rules_engine import classify_cached
 # psutil is preferred for RSS; fall back to resource if unavailable
 try:
     import psutil  # added to requirements.txt
@@ -28,6 +32,7 @@ except Exception:
 APP_VERSION = "2025-10-05-summary-grouping"
 
 app = FastAPI(title="Ecomlabs N-Gram Processor")
+app.include_router(classify_router)
 MAX_UPLOAD_MB = 40  # hard cap for incoming files
 
 SUPABASE_JWT_SECRET = os.getenv("SUPABASE_JWT_SECRET")  # from Supabase Settings → API → JWT secret
@@ -566,8 +571,15 @@ def profiles_js():
 START_ROW = 3  # leave an extra blank line before tables
 
 @app.post("/process")
-async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
+async def process_report(
+    brand_id: str | None = Form(None),
+    file: UploadFile = File(...),
+    user=Depends(require_user),
+):
     # 'user' is the decoded JWT payload; you can read user['email'] if needed.
+    brand_key = (brand_id or "").strip() or None
+    profile: BrandProfile | None = None
+
     # Stream upload to disk in chunks with a size cap
     total = 0
     CHUNK = 1024 * 1024 * 2  # 2 MB
@@ -602,6 +614,16 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
     except OSError:
         pass
 
+    if brand_key:
+        try:
+            profile = await get_profile(brand_key)
+        except LookupError:
+            raise HTTPException(status_code=400, detail="Brand profile not found")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=500, detail="Failed to load brand profile") from exc
+
     campaign_items = []
     for camp, sub in df.groupby("Campaign Name"):
         cname = str(camp)
@@ -619,6 +641,34 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         ].copy()
         raw["NE/NP"] = ""
         raw["Comments"] = ""
+        raw["Label"] = ""
+        raw["Reason"] = ""
+
+        if profile and brand_key:
+            labels: list[str] = []
+            reasons: list[str] = []
+            for term in raw["Search Term"].tolist():
+                label, reason = classify_cached(brand_key, term, profile)
+                labels.append(label)
+                reasons.append(reason)
+            raw["Label"] = labels
+            raw["Reason"] = reasons
+            raw["NE/NP"] = ["NP" if label == "Competitor" else "" for label in labels]
+
+        raw = raw[
+            [
+                "Search Term",
+                "Impression",
+                "Click",
+                "Spend",
+                "Order 14d",
+                "Sales 14d",
+                "NE/NP",
+                "Comments",
+                "Label",
+                "Reason",
+            ]
+        ]
 
         notes = list(cat_notes)
         if mono.empty:
