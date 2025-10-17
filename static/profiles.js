@@ -10,6 +10,7 @@
   const brandEl = document.getElementById('brand_name');
   const notesEl = document.getElementById('notes');
   const formEl = document.getElementById('profile-form');
+  const userEmailEl = document.getElementById('user-email');
 
   // Tag inputs
   initTagInput('competitor', 'competitor_brands_json');
@@ -19,6 +20,7 @@
   const btnSave = document.getElementById('btn-save');
   const btnNew = document.getElementById('btn-new');
   const btnDelete = document.getElementById('btn-delete');
+  const btnCreateEmpty = document.getElementById('btn-create-empty');
   const lastUpd = document.getElementById('last-updated');
 
   const toast = (msg) => {
@@ -35,11 +37,30 @@
   let session = null;
   let currentId = null;
   let allProfiles = [];
+  let isDirty = false;
+
+  function setDirty(val) {
+    isDirty = !!val;
+  }
+
+  function markDirty() {
+    setDirty(true);
+  }
+
+  function debounce(fn, wait = 0) {
+    let timeout;
+    return function (...args) {
+      const ctx = this;
+      clearTimeout(timeout);
+      timeout = setTimeout(() => fn.apply(ctx, args), wait);
+    };
+  }
 
   // Session + boot
   (async () => {
     const r = await sb.auth.getSession();
     session = r.data.session;
+    if (userEmailEl) userEmailEl.textContent = session?.user?.email || '';
     if (!session) return;
 
     bindEvents();
@@ -49,13 +70,32 @@
 
   function bindEvents() {
     if (btnSave) btnSave.onclick = onSave;
-    if (btnNew) btnNew.onclick = clearForm;
+    if (btnNew) btnNew.onclick = handleNew;
     if (btnDelete) btnDelete.onclick = onDelete;
+    if (btnCreateEmpty) btnCreateEmpty.onclick = handleNew;
     if (formEl) formEl.addEventListener('submit', (evt) => evt.preventDefault());
+    if (formEl) {
+      formEl.addEventListener('input', markDirty, true);
+      formEl.addEventListener('change', markDirty, true);
+    }
 
     if (searchEl) {
-      searchEl.addEventListener('input', renderList);
+      const debouncedRender = debounce(() => renderList(), 200);
+      searchEl.addEventListener('input', debouncedRender);
     }
+
+    window.addEventListener('keydown', (evt) => {
+      if ((evt.metaKey || evt.ctrlKey) && evt.key.toLowerCase() === 's') {
+        evt.preventDefault();
+        onSave();
+      }
+    });
+
+    window.addEventListener('beforeunload', (evt) => {
+      if (!isDirty) return;
+      evt.preventDefault();
+      evt.returnValue = '';
+    });
   }
 
   function getArray(id) {
@@ -100,6 +140,7 @@
           : '';
     }
     renderChips();
+    setDirty(false);
   }
 
   async function refreshList() {
@@ -125,27 +166,34 @@
     );
     listEl.innerHTML =
       rows
-        .map(
-          (r) => `
-      <button class="list-item" data-id="${r.id}" style="display:block; width:100%; text-align:left; padding:8px 10px; border:1px solid #eee; border-radius:8px; margin-bottom:6px">
-        ${r.brand_name || 'Untitled'}
-      </button>
-    `,
-        )
-        .join('') ||
-      `<div style="color:#98a2b3">No client profiles yet.</div>`;
+        .map((r) => {
+          const isActive = String(r.id) === String(currentId);
+          const updatedLabel = r.updated_at
+            ? `Updated ${new Date(r.updated_at).toLocaleDateString()}`
+            : 'Not updated yet';
+          return `
+    <button class="list-item ${isActive ? 'is-active' : ''}" data-id="${r.id}"
+      style="display:flex; flex-direction:column; width:100%; text-align:left; padding:8px 10px; border:1px solid #eee; border-radius:8px; margin-bottom:6px; line-height:1.2">
+      <span>${r.brand_name || 'Untitled'}</span>
+      <span style="font-size:11px; color:#98a2b3">${updatedLabel}</span>
+    </button>
+  `;
+        })
+        .join('') || `<div style="color:#98a2b3">No client profiles yet.</div>`;
 
     listEl.querySelectorAll('[data-id]').forEach((btn) => {
       btn.onclick = async () => {
         const id = btn.getAttribute('data-id');
-        const row = allProfiles.find((x) => String(x.id) === String(id));
-        if (!row) return;
-        currentId = row.id;
+        if (!id) return;
+        currentId = id;
         if (btnDelete) btnDelete.disabled = false;
-        const fresh = await fetchOne(row.id);
+        const fresh = await fetchOne(id);
         writeForm(fresh);
+        renderList();
       };
     });
+
+    if (btnDelete) btnDelete.disabled = !currentId;
   }
 
   async function fetchOne(id) {
@@ -174,6 +222,12 @@
       updated_at: null,
       updated_by: null,
     });
+  }
+
+  function handleNew(evt) {
+    evt?.preventDefault?.();
+    clearForm();
+    renderList();
   }
 
   function disableActions(disabled) {
@@ -265,6 +319,7 @@
     toast('Deleted');
     await refreshList();
     clearForm();
+    renderList();
     disableActions(false);
   }
 
@@ -283,11 +338,13 @@
       setArray(hiddenId, arr);
       if (input) input.value = '';
       render();
+      markDirty();
     }
     function remove(val) {
       const arr = getArray(hiddenId).filter((x) => x !== val);
       setArray(hiddenId, arr);
       render();
+      markDirty();
     }
     function render() {
       if (!chips) return;
@@ -312,6 +369,7 @@
         add();
       }
     });
+    input?.addEventListener('input', markDirty);
     addBtn?.addEventListener('click', add);
     render();
 
