@@ -6,6 +6,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
 
+from fastapi import HTTPException
 from supabase import Client, create_client
 
 
@@ -18,23 +19,37 @@ class BrandProfile:
     notes: Optional[str]
 
 
-_SUPABASE_CLIENT: Optional[Client] = None
+_SUPABASE_URL = os.getenv("SUPABASE_URL")
+_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE")
+_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
+
+_SERVICE_CLIENT: Optional[Client] = None
 _PROFILE_CACHE: Dict[str, BrandProfile] = {}
 
 
-def _create_supabase_client() -> Client:
-    url = os.getenv("SUPABASE_URL")
-    service_key = os.getenv("SUPABASE_SERVICE_ROLE") or os.getenv("SUPABASE_ANON_KEY")
-    if not url or not service_key:
-        raise RuntimeError("Supabase client not configured")
-    return create_client(url, service_key)
+def _ensure_supabase_config() -> None:
+    if not _SUPABASE_URL:
+        raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
+    if not _SERVICE_ROLE_KEY and not _ANON_KEY:
+        raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
 
 
-def _get_supabase_client() -> Client:
-    global _SUPABASE_CLIENT
-    if _SUPABASE_CLIENT is None:
-        _SUPABASE_CLIENT = _create_supabase_client()
-    return _SUPABASE_CLIENT
+def _get_service_client() -> Client:
+    global _SERVICE_CLIENT
+    if _SERVICE_ROLE_KEY is None:
+        raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
+    if _SERVICE_CLIENT is None:
+        _SERVICE_CLIENT = create_client(_SUPABASE_URL, _SERVICE_ROLE_KEY)
+    return _SERVICE_CLIENT
+
+
+def _create_token_client(access_token: str) -> Client:
+    if not _ANON_KEY:
+        raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
+    client = create_client(_SUPABASE_URL, _ANON_KEY)
+    # ``postgrest.auth`` configures the Authorization header for PostgREST requests.
+    client.postgrest.auth(access_token)
+    return client
 
 
 def _ensure_list(value: Any) -> List[str]:
@@ -54,36 +69,53 @@ def _ensure_list(value: Any) -> List[str]:
     return result
 
 
-async def _fetch_profile_row(brand_id: str) -> Dict[str, Any]:
-    client = _get_supabase_client()
+async def _fetch_profile_row(brand_id: str, access_token: Optional[str]) -> Dict[str, Any]:
+    _ensure_supabase_config()
+
+    if _SERVICE_ROLE_KEY:
+        client = _get_service_client()
+    else:
+        if not access_token:
+            raise HTTPException(status_code=401, detail="Invalid or missing token.")
+        client = _create_token_client(access_token)
 
     def _execute() -> Dict[str, Any]:
-        response = (
-            client.table("client_profiles")
-            .select(
-                "brand_name, competitor_brands, product_uses, auto_negate_terms, notes"
+        try:
+            response = (
+                client.table("client_profiles")
+                .select(
+                    "brand_name, competitor_brands, product_uses, auto_negate_terms, notes"
+                )
+                .eq("id", brand_id)
+                .single()
+                .execute()
             )
-            .eq("id", brand_id)
-            .single()
-            .execute()
-        )
+        except Exception as exc:  # pragma: no cover - defensive against SDK surprises
+            raise HTTPException(
+                status_code=500, detail="Failed to load client profile (upstream)."
+            ) from exc
+
+        error = getattr(response, "error", None)
+        if error:
+            raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
+
         data = getattr(response, "data", None)
         if not data:
-            raise LookupError("Client profile not found")
+            raise HTTPException(status_code=404, detail="Client profile not found.")
         return data
 
     return await asyncio.to_thread(_execute)
 
 
-async def get_profile(brand_id: str) -> BrandProfile:
+async def get_profile(brand_id: str, access_token: Optional[str] = None) -> BrandProfile:
     """Fetch a client profile from Supabase and return a ``BrandProfile`` instance."""
     if not brand_id:
-        raise LookupError("Client profile not found")
+        raise HTTPException(status_code=404, detail="Client profile not found.")
 
-    if brand_id in _PROFILE_CACHE:
+    if _SERVICE_ROLE_KEY and brand_id in _PROFILE_CACHE:
         return _PROFILE_CACHE[brand_id]
 
-    row = await _fetch_profile_row(brand_id)
+    row = await _fetch_profile_row(brand_id, access_token)
 
     profile = BrandProfile(
         name=str(row.get("brand_name", "")).strip(),
@@ -92,7 +124,8 @@ async def get_profile(brand_id: str) -> BrandProfile:
         auto_negate_terms=_ensure_list(row.get("auto_negate_terms")),
         notes=(str(row.get("notes")) if row.get("notes") not in (None, "") else None),
     )
-    _PROFILE_CACHE[brand_id] = profile
+    if _SERVICE_ROLE_KEY:
+        _PROFILE_CACHE[brand_id] = profile
     return profile
 
 
