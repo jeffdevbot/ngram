@@ -1,4 +1,5 @@
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app.main import app, require_user
@@ -18,7 +19,11 @@ def reset_cache():
 
 @pytest.fixture
 def client():
-    app.dependency_overrides[require_user] = lambda: {"sub": "tester"}
+    def _override(request):
+        request.state.access_token = "test-token"
+        return {"sub": "tester"}
+
+    app.dependency_overrides[require_user] = _override
     try:
         yield TestClient(app)
     finally:
@@ -35,7 +40,7 @@ def sample_profile() -> BrandProfile:
     )
 
 
-async def _profile_stub(_brand_id: str) -> BrandProfile:
+async def _profile_stub(_brand_id: str, access_token: str | None = None) -> BrandProfile:
     return sample_profile()
 
 
@@ -56,13 +61,13 @@ def test_classify_api_returns_ordered_results(monkeypatch, client):
 
 
 def test_classify_api_brand_not_found(monkeypatch, client):
-    async def _raise(_brand_id: str) -> BrandProfile:
-        raise LookupError("missing")
+    async def _raise(_brand_id: str, access_token: str | None = None) -> BrandProfile:
+        raise HTTPException(status_code=404, detail="Client profile not found.")
 
     monkeypatch.setattr("app.routes_classify.get_profile", _raise)
 
     response = client.post("/classify", json={"brand_id": "1", "terms": ["term"]})
-    assert response.status_code == 400
+    assert response.status_code == 404
 
 
 def test_classify_api_empty_terms(monkeypatch, client):

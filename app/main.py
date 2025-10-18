@@ -5,7 +5,7 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Form
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Form, Request
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -85,9 +85,14 @@ def verify_supabase_jwt(token: str):
         raise HTTPException(status_code=401, detail=f"Invalid token: {str(e)}")
 
 
-def require_user(creds: HTTPAuthorizationCredentials = Depends(auth_scheme)):
+def require_user(
+    request: Request, creds: HTTPAuthorizationCredentials = Depends(auth_scheme)
+):
     token = creds.credentials
-    return verify_supabase_jwt(token)
+    payload = verify_supabase_jwt(token)
+    request.state.user = payload
+    request.state.access_token = token
+    return payload
 
 
 app.include_router(classify_router, dependencies=[Depends(require_user)])
@@ -719,6 +724,7 @@ START_ROW = 3  # leave an extra blank line before tables
 
 @app.post("/process")
 async def process_report(
+    request: Request,
     file: UploadFile = File(...),
     payload: str = Form(None),
     brand_id_form: str = Form("", alias="brand_id"),
@@ -738,12 +744,18 @@ async def process_report(
     if not brand_id_value:
         raise HTTPException(status_code=400, detail="Please select a client profile.")
 
+    access_token = getattr(request.state, "access_token", None)
+    if not access_token:
+        raise HTTPException(status_code=401, detail="Invalid or missing token.")
+
     try:
-        profile = await get_profile(str(brand_id_value))
-    except LookupError:
-        raise HTTPException(status_code=400, detail="Client profile not found.") from None
-    except Exception as exc:
-        raise HTTPException(status_code=500, detail="Failed to load client profile.") from exc
+        profile = await get_profile(str(brand_id_value), access_token=access_token)
+    except HTTPException as exc:
+        raise exc
+    except Exception as exc:  # pragma: no cover - defensive guard
+        raise HTTPException(
+            status_code=500, detail="Failed to load client profile (upstream)."
+        ) from exc
 
     brand_cache_id = str(brand_id_value)
 

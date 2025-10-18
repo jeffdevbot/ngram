@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import List
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from .profiles import BrandProfile, get_profile
@@ -33,15 +33,16 @@ class ClassifyOut(BaseModel):
 
 
 @router.post("/classify", response_model=List[ClassifyOut])
-async def classify_terms(payload: ClassifyIn):
+async def classify_terms(payload: ClassifyIn, request: Request):
     brand_id = payload.brand_id.strip()
     if not brand_id:
         raise HTTPException(status_code=400, detail="Please select a client profile.")
 
-    try:
-        profile: BrandProfile = await get_profile(brand_id)
-    except LookupError:
-        raise HTTPException(status_code=400, detail="Client profile not found.") from None
+    access_token = getattr(request.state, "access_token", None)
+    if not access_token:
+        raise HTTPException(status_code=401, detail="Invalid or missing token.")
+
+    profile: BrandProfile = await get_profile(brand_id, access_token=access_token)
 
     results: List[ClassifyOut] = []
     for term in payload.terms:
