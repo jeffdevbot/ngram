@@ -5,7 +5,7 @@ import hashlib
 from datetime import datetime
 from pathlib import Path
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Depends
+from fastapi import FastAPI, UploadFile, File, HTTPException, Depends, Form
 from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
@@ -16,6 +16,10 @@ import pandas as pd
 import numpy as np
 import io, re
 import time, tempfile, gc
+
+from .profiles import get_profile
+from .rules_engine import classify_with_cache
+from .routes_classify import router as classify_router
 # psutil is preferred for RSS; fall back to resource if unavailable
 try:
     import psutil  # added to requirements.txt
@@ -84,6 +88,9 @@ def verify_supabase_jwt(token: str):
 def require_user(creds: HTTPAuthorizationCredentials = Depends(auth_scheme)):
     token = creds.credentials
     return verify_supabase_jwt(token)
+
+
+app.include_router(classify_router, dependencies=[Depends(require_user)])
 
 
 # ── CORS ───────────────────────────────────────────────────────────────────────
@@ -710,9 +717,35 @@ def profiles_js():
 START_ROW = 3  # leave an extra blank line before tables
 
 @app.post("/process")
-async def process_report(file: UploadFile = File(...), user=Depends(require_user)):
+async def process_report(
+    file: UploadFile = File(...),
+    payload: str = Form(None),
+    brand_id_form: str = Form("", alias="brand_id"),
+    user=Depends(require_user),
+):
     # 'user' is the decoded JWT payload; you can read user['email'] if needed.
     # Stream upload to disk in chunks with a size cap
+    brand_id_value = (brand_id_form or "").strip()
+    if payload:
+        try:
+            payload_data = json.loads(payload)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail="Invalid payload.") from exc
+        if isinstance(payload_data, dict) and payload_data.get("brand_id") is not None:
+            brand_id_value = str(payload_data.get("brand_id")).strip()
+
+    if not brand_id_value:
+        raise HTTPException(status_code=400, detail="Please select a client profile.")
+
+    try:
+        profile = await get_profile(str(brand_id_value))
+    except LookupError:
+        raise HTTPException(status_code=400, detail="Client profile not found.") from None
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail="Failed to load client profile.") from exc
+
+    brand_cache_id = str(brand_id_value)
+
     total = 0
     CHUNK = 1024 * 1024 * 2  # 2 MB
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
@@ -761,7 +794,20 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         raw = sub.rename(columns={"Query": "Search Term"})[
             ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
         ].copy()
-        raw["NE/NP"] = ""
+
+        raw_terms = raw["Search Term"].astype(str).tolist() if not raw.empty else []
+        labels: list[str] = []
+        reasons: list[str] = []
+        ne_np_values: list[str] = []
+        for original_term in raw_terms:
+            label, reason, _ = classify_with_cache(brand_cache_id, original_term, profile)
+            labels.append(label)
+            reasons.append(reason)
+            ne_np_values.append("NP" if label == "Competitor" else "")
+
+        raw.insert(6, "Label", labels)
+        raw.insert(7, "Reason", reasons)
+        raw["NE/NP"] = ne_np_values
         raw["Comments"] = ""
 
         notes = list(cat_notes)
