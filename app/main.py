@@ -607,6 +607,7 @@ def home():
 
           const formData = new FormData();
           formData.append('file', fileUpload.files[0]);
+          formData.append('brand_id', brandId);
 
           try {
             const res = await window.authorizedUpload('/process', formData, { timeoutMs: 180000, includeBrand: true });
