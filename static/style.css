@@ -64,6 +64,51 @@ form {
   gap: 1.25rem;
 }
 
+.upload-field {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.upload-field label {
+  font-weight: 600;
+}
+
+#brand-select {
+  width: 100%;
+  padding: 0.65rem 2.5rem 0.65rem 0.75rem;
+  border: 1px solid var(--border-color);
+  border-radius: calc(var(--radius) - 2px);
+  font-size: 0.95rem;
+  background-color: #fff;
+  color: inherit;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  appearance: none;
+  background-image: linear-gradient(45deg, transparent 50%, #6b7280 50%),
+    linear-gradient(135deg, #6b7280 50%, transparent 50%);
+  background-position: calc(100% - 18px) calc(50% - 3px), calc(100% - 13px) calc(50% - 3px);
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+#brand-select:focus {
+  border-color: var(--ecomlabs-blue);
+  box-shadow: 0 0 0 2px rgba(0, 119, 204, 0.2);
+  outline: none;
+}
+
+#brand-select:disabled {
+  background-color: #f3f4f6;
+  color: var(--text-secondary);
+  cursor: not-allowed;
+  background-image: none;
+}
+
+.upload-field .field-hint {
+  margin: 0;
+}
+
 .file-input-wrapper {
   display: flex;
   align-items: center;

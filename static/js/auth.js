@@ -14,6 +14,17 @@ let currentSession = null;
 let syncSessionPromise = null;
 let toastHideTimer;
 
+const BRAND_ENDPOINT_RE = /\/(process|classify)(?:$|[/?#])/;
+
+function getSelectedBrandIdentifier() {
+  const provider = window.__getSelectedBrandId;
+  if (typeof provider !== "function") return null;
+  const raw = provider();
+  if (raw === undefined || raw === null || raw === "") return null;
+  const numeric = Number(raw);
+  return Number.isFinite(numeric) ? numeric : raw;
+}
+
 function showToast(message) {
   const toast = document.getElementById("toast");
   if (toast) {
@@ -166,11 +177,37 @@ async function handleOAuthRedirect() {
 sb.auth.onAuthStateChange((_evt, session) => applySession(session));
 
 async function authorizedUpload(url, formData, options = {}) {
-  const { timeoutMs = 120000 } = options;
+  const { timeoutMs = 120000, includeBrand = true, brandPayloadKey = "payload" } = options;
 
   const session = currentSession ?? (await syncSession());
   const token = session?.access_token;
   if (!token) throw new Error("Not authenticated");
+
+  if (
+    includeBrand !== false &&
+    typeof FormData !== "undefined" &&
+    formData instanceof FormData &&
+    BRAND_ENDPOINT_RE.test(url)
+  ) {
+    const brandId = getSelectedBrandIdentifier();
+    if (brandId !== null && brandId !== undefined) {
+      let payload = {};
+      if (formData.has(brandPayloadKey)) {
+        const existing = formData.get(brandPayloadKey);
+        if (typeof existing === "string" && existing.trim()) {
+          try {
+            payload = JSON.parse(existing);
+          } catch (err) {
+            console.warn("Invalid JSON payload provided to authorizedUpload; overwriting with brand_id.", err);
+          }
+        }
+      }
+      if (payload.brand_id === undefined || payload.brand_id === null) {
+        payload.brand_id = brandId;
+      }
+      formData.set(brandPayloadKey, JSON.stringify(payload));
+    }
+  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
@@ -200,6 +237,54 @@ async function authorizedUpload(url, formData, options = {}) {
 }
 
 window.authorizedUpload = authorizedUpload;
+
+async function authorizedJsonPost(url, payload = {}, options = {}) {
+  const { timeoutMs = 120000, includeBrand = true } = options;
+
+  const session = currentSession ?? (await syncSession());
+  const token = session?.access_token;
+  if (!token) throw new Error("Not authenticated");
+
+  const bodyPayload = { ...(payload || {}) };
+  if (includeBrand !== false && BRAND_ENDPOINT_RE.test(url)) {
+    const brandId = getSelectedBrandIdentifier();
+    if (brandId !== null && brandId !== undefined && bodyPayload.brand_id == null) {
+      bodyPayload.brand_id = brandId;
+    }
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), timeoutMs);
+
+  let res;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify(bodyPayload),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err.name === "AbortError") {
+      throw new Error("Request timed out. Please try again.");
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeout);
+  }
+
+  if (!res.ok) {
+    const msg = await res.text();
+    throw new Error(`Request failed: ${res.status} ${msg}`);
+  }
+
+  return res;
+}
+
+window.authorizedJsonPost = authorizedJsonPost;
 
 handleOAuthRedirect().catch((err) => {
   console.error("Unexpected auth init error", err);

@@ -393,6 +393,13 @@ def home():
       </header>
 
       <form id="upload-form" action="/process" method="post" enctype="multipart/form-data">
+        <div class="upload-field">
+          <label for="brand-select">Client Profile <span aria-hidden="true">*</span></label>
+          <select id="brand-select" name="brand_id" required disabled>
+            <option value="">Select a client profile</option>
+          </select>
+          <p class="field-hint" id="brand-select-hint">Client profiles are managed from the Client Profile Manager.</p>
+        </div>
         <input type="file" id="file-upload" name="file" accept=".xlsx, .xls, .csv" required hidden>
         <div id="drop-zone" class="drop-zone" role="button" tabindex="0"
              aria-label="Drop file here or press Enter to choose a file">
@@ -403,7 +410,7 @@ def home():
           </div>
         </div>
         <div id="file-name" class="file-chosen">No file selected</div>
-        <button id="submit-btn" type="submit" class="btn-primary" disabled>Generate Report</button>
+        <button id="submit-btn" type="submit" class="btn-primary" disabled>Upload &amp; Process</button>
       </form>
     </div>
 
@@ -422,105 +429,6 @@ def home():
 
   <div id="toast" class="toast" aria-live="polite">Download started</div>
 
- <script>
-  const uploadForm     = document.getElementById('upload-form');
-  const mainContent    = document.getElementById('main-content');
-  const loadingOverlay = document.getElementById('loading-overlay');
-  const fileUpload     = document.getElementById('file-upload');
-  const fileNameDisplay= document.getElementById('file-name');
-  const dropZone       = document.getElementById('drop-zone');
-  const submitBtn      = document.getElementById('submit-btn');
-  const toast          = document.getElementById('toast');
-
-  const isAuthed = () => document.body.classList.contains('auth-ok');
-
-  function updateUIForFile() {
-    const hasFile = fileUpload.files && fileUpload.files.length > 0;
-    fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
-    submitBtn.disabled = !hasFile || !isAuthed();
-  }
-  fileUpload.addEventListener('change', updateUIForFile);
-
-  document.addEventListener('auth-state-change', updateUIForFile);
-
-  uploadForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    if (!fileUpload.files.length) { updateUIForFile(); return; }
-    if (!isAuthed()) { alert('Please sign in to upload.'); return; }
-
-    mainContent.style.display = 'none';
-    loadingOverlay.style.display = 'flex';
-
-    const formData = new FormData();
-    formData.append('file', fileUpload.files[0]);
-
-    try {
-      const res = await window.authorizedUpload('/process', formData, { timeoutMs: 180000 });
-      const blob = await res.blob();
-      const disposition = res.headers.get('Content-Disposition') || '';
-      const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
-      const rawName = match ? (match[1] || match[2]) : 'ngrams.xlsx';
-      const filename = decodeURIComponent((rawName || 'ngrams.xlsx').replace(/\"/g, ''));
-
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = filename;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-
-      toast.classList.add('show');
-      setTimeout(() => toast.classList.remove('show'), 3000);
-    } catch (err) {
-      console.error(err);
-      alert(err?.message || 'Upload failed');
-    } finally {
-      loadingOverlay.style.display = 'none';
-      mainContent.style.display = 'block';
-    }
-  });
-
-  const allowed = ['.xlsx','.xls','.csv'];
-  const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
-  const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
-
-  // Prevent browser from opening files on drop
-  ['dragover','drop'].forEach(evt => window.addEventListener(evt, preventDefaults, false));
-  ['dragenter','dragover','dragleave','drop'].forEach(evt => dropZone.addEventListener(evt, preventDefaults, false));
-
-  const highlight   = () => dropZone.classList.add('dragover');
-  const unhighlight = () => dropZone.classList.remove('dragover');
-
-  dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; highlight(); });
-  dropZone.addEventListener('dragenter', highlight);
-  ['dragleave','drop','blur'].forEach(evt => dropZone.addEventListener(evt, unhighlight));
-
-  dropZone.addEventListener('click', () => fileUpload.click());
-  dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileUpload.click(); });
-
-  dropZone.addEventListener('drop', (e) => {
-    const dt = e.dataTransfer;
-    if (!dt || !dt.files || !dt.files.length) return;
-    const f = dt.files[0];
-    if (!isAllowed(f.name)) { alert('Unsupported file type. Please use .xlsx, .xls, or .csv'); return; }
-
-    // Assign dropped file to the hidden input
-    try {
-      const dataTransfer = new DataTransfer();
-      dataTransfer.items.add(f);
-      fileUpload.files = dataTransfer.files;
-    } catch {
-      // Older Safari without DataTransfer constructor
-      fileNameDisplay.textContent = f.name;
-    }
-    updateUIForFile();
-  });
-
-  updateUIForFile();
-  </script>
-
   <!-- ✅ Load Supabase JS v2 from CDN -->
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
@@ -532,6 +440,242 @@ def home():
 
   <!-- ✅ Load auth and page logic AFTER Supabase -->
   <script src="/auth.js"></script>
+
+  <script>
+    (function() {
+      const uploadForm      = document.getElementById('upload-form');
+      const mainContent     = document.getElementById('main-content');
+      const loadingOverlay  = document.getElementById('loading-overlay');
+      const fileUpload      = document.getElementById('file-upload');
+      const fileNameDisplay = document.getElementById('file-name');
+      const dropZone        = document.getElementById('drop-zone');
+      const submitBtn       = document.getElementById('submit-btn');
+      const toastEl         = document.getElementById('toast');
+      const brandSelect     = document.getElementById('brand-select');
+
+      let toastTimer = null;
+      let brandLoadPromise = null;
+
+      const isAuthed = () => document.body.classList.contains('auth-ok');
+
+      function showToastMessage(message) {
+        if (!toastEl) {
+          alert(message);
+          return;
+        }
+        toastEl.textContent = message;
+        toastEl.classList.add('show');
+        if (toastTimer) clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toastEl.classList.remove('show'), 3000);
+      }
+
+      function escapeHtml(value) {
+        return String(value ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function getSelectedBrandId() {
+        if (!brandSelect) return '';
+        return (brandSelect.value || '').trim();
+      }
+
+      window.__getSelectedBrandId = getSelectedBrandId;
+
+      function resetBrandSelect() {
+        if (!brandSelect) return;
+        brandSelect.innerHTML = '<option value="">Select a client profile</option>';
+        brandSelect.value = '';
+        brandSelect.disabled = true;
+      }
+
+      function updateFileUI() {
+        const hasFile = fileUpload.files && fileUpload.files.length > 0;
+        fileNameDisplay.textContent = hasFile ? fileUpload.files[0].name : 'No file selected';
+      }
+
+      function updateSubmitState() {
+        const hasFile = fileUpload.files && fileUpload.files.length > 0;
+        const hasBrand = !!getSelectedBrandId();
+        submitBtn.disabled = !hasFile || !isAuthed() || !hasBrand;
+      }
+
+      async function loadBrandOptions(force = false) {
+        if (!brandSelect || !window.sb) return;
+        if (!isAuthed()) {
+          resetBrandSelect();
+          updateSubmitState();
+          return;
+        }
+        if (brandLoadPromise && !force) return brandLoadPromise;
+
+        brandSelect.disabled = true;
+        brandSelect.innerHTML = '<option value="">Loading client profiles…</option>';
+
+        const query = window.sb
+          .from('client_profiles')
+          .select('id, brand_name')
+          .order('brand_name', { ascending: true });
+
+        brandLoadPromise = query;
+
+        try {
+          const { data, error } = await query;
+          if (error) throw error;
+          const rows = Array.isArray(data) ? data : [];
+          const previous = getSelectedBrandId();
+
+          brandSelect.innerHTML = '<option value="">Select a client profile</option>' +
+            rows
+              .map((row) => {
+                const idValue = row && row.id !== undefined && row.id !== null ? row.id : "";
+                const nameValue = row && row.brand_name !== undefined && row.brand_name !== null ? row.brand_name : "";
+                const id = escapeHtml(String(idValue));
+                const name = escapeHtml(String(nameValue));
+                return `<option value="${id}">${name}</option>`;
+              })
+              .join('');
+
+          if (previous && rows.some((row) => String(row.id) === previous)) {
+            brandSelect.value = previous;
+          } else {
+            brandSelect.value = '';
+          }
+
+          brandSelect.disabled = false;
+
+          if (!rows.length) {
+            showToastMessage('No client profiles found. Create one in the Client Profile Manager.');
+          }
+        } catch (err) {
+          console.error('Failed to load client profiles', err);
+          brandSelect.innerHTML = '<option value="">Select a client profile</option>';
+          brandSelect.disabled = false;
+          showToastMessage('Failed to load client profiles. Please try again.');
+        } finally {
+          brandLoadPromise = null;
+          updateSubmitState();
+        }
+      }
+
+      if (fileUpload) {
+        fileUpload.addEventListener('change', () => {
+          updateFileUI();
+          updateSubmitState();
+        });
+      }
+
+      if (brandSelect) {
+        brandSelect.addEventListener('change', updateSubmitState);
+      }
+
+      document.addEventListener('auth-state-change', (event) => {
+        updateSubmitState();
+        if (event?.detail?.authed) {
+          loadBrandOptions(true);
+          if (brandSelect) brandSelect.disabled = false;
+        } else {
+          resetBrandSelect();
+        }
+      });
+
+      if (uploadForm) {
+        uploadForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          if (!fileUpload.files.length) { updateFileUI(); updateSubmitState(); return; }
+          if (!isAuthed()) { alert('Please sign in to upload.'); return; }
+
+          const brandId = getSelectedBrandId();
+          if (!brandId) {
+            showToastMessage('Please select a client profile before uploading.');
+            if (brandSelect) brandSelect.focus();
+            return;
+          }
+
+          mainContent.style.display = 'none';
+          loadingOverlay.style.display = 'flex';
+
+          const formData = new FormData();
+          formData.append('file', fileUpload.files[0]);
+
+          try {
+            const res = await window.authorizedUpload('/process', formData, { timeoutMs: 180000, includeBrand: true });
+            const blob = await res.blob();
+            const disposition = res.headers.get('Content-Disposition') || '';
+            const match = disposition.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+            const rawName = match ? (match[1] || match[2]) : 'ngrams.xlsx';
+            const filename = decodeURIComponent((rawName || 'ngrams.xlsx').replace(/\"/g, ''));
+
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            URL.revokeObjectURL(url);
+
+            showToastMessage('Download started');
+          } catch (err) {
+            console.error(err);
+            alert(err?.message || 'Upload failed');
+          } finally {
+            loadingOverlay.style.display = 'none';
+            mainContent.style.display = 'block';
+          }
+        });
+      }
+
+      const allowed = ['.xlsx','.xls','.csv'];
+      const isAllowed = (name) => allowed.some(ext => name.toLowerCase().endsWith(ext));
+      const preventDefaults = (e) => { e.preventDefault(); e.stopPropagation(); };
+
+      if (dropZone) {
+        ['dragover','drop'].forEach(evt => window.addEventListener(evt, preventDefaults, false));
+        ['dragenter','dragover','dragleave','drop'].forEach(evt => dropZone.addEventListener(evt, preventDefaults, false));
+
+        const highlight   = () => dropZone.classList.add('dragover');
+        const unhighlight = () => dropZone.classList.remove('dragover');
+
+        dropZone.addEventListener('dragover', (e) => { if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'; highlight(); });
+        dropZone.addEventListener('dragenter', highlight);
+        ['dragleave','drop','blur'].forEach(evt => dropZone.addEventListener(evt, unhighlight));
+
+        dropZone.addEventListener('click', () => fileUpload.click());
+        dropZone.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') fileUpload.click(); });
+
+        dropZone.addEventListener('drop', (e) => {
+          const dt = e.dataTransfer;
+          if (!dt || !dt.files || !dt.files.length) return;
+          const f = dt.files[0];
+          if (!isAllowed(f.name)) { alert('Unsupported file type. Please use .xlsx, .xls, or .csv'); return; }
+
+          try {
+            const dataTransfer = new DataTransfer();
+            dataTransfer.items.add(f);
+            fileUpload.files = dataTransfer.files;
+          } catch {
+            fileNameDisplay.textContent = f.name;
+          }
+          updateFileUI();
+          updateSubmitState();
+        });
+      }
+
+      updateFileUI();
+      updateSubmitState();
+
+      if (isAuthed()) {
+        if (brandSelect) brandSelect.disabled = false;
+        loadBrandOptions();
+      } else {
+        resetBrandSelect();
+      }
+    })();
+  </script>
 
 </body>
 </html>
