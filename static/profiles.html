@@ -54,80 +54,111 @@
     </section>
 
     <section class="profiles-form-panel" aria-label="Edit client profile" style="grid-column:1 / -1;">
-      <header class="profiles-panel-header">
-        <h1>Edit Profile</h1>
-      </header>
-      <form id="profile-form" novalidate>
-        <div class="form-field">
-          <label for="brand_name">Brand Name <span aria-hidden="true">*</span></label>
-          <input type="text" id="brand_name" name="brand_name" required placeholder="e.g. Acme" autocomplete="off">
-          <p class="field-hint" id="brand-name-hint">Brand names must be unique.</p>
-        </div>
+      <div class="mx-auto max-w-3xl space-y-8 px-4 py-10">
+        <header class="space-y-2">
+          <h1 class="text-2xl font-semibold text-neutral-900">Edit Profile</h1>
+          <p class="text-sm text-neutral-600">Update the client’s brand identity and targeting rules before downloading reports.</p>
+        </header>
+        <form id="profile-form" novalidate class="space-y-8">
+          <section class="rounded-2xl border bg-white shadow-sm p-6 md:p-8">
+            <div>
+              <h2 class="text-lg font-semibold text-neutral-900">Brand Identity</h2>
+              <p class="mt-1 text-sm text-neutral-600">Capture the names shoppers associate with this brand.</p>
+            </div>
+            <div class="mt-6 space-y-6">
+              <div>
+                <label for="brand_name" class="text-sm font-medium text-neutral-900">Brand Name <span aria-hidden="true">*</span></label>
+                <input type="text" id="brand_name" name="brand_name" required placeholder="Acme Home" autocomplete="off" class="mt-2 h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="brand-name-help">
+                <p id="brand-name-help" class="mt-2 text-xs text-neutral-600">Brand names must be unique.</p>
+              </div>
+              <div id="brand-variations-field" class="hidden">
+                <label for="brand_variation_input" class="text-sm font-medium text-neutral-900">Brand Name Variations</label>
+                <p id="brand-variations-help" class="mt-2 text-xs text-neutral-600">Alternate spellings, plurals, shorthand used by shoppers.</p>
+                <div class="mt-2 flex gap-2">
+                  <input type="text" id="brand_variation_input" placeholder="Add variation" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="brand-variations-help">
+                  <button type="button" id="brand_variation_add" class="inline-flex items-center rounded-lg border px-3 h-11 text-sm text-neutral-700 hover:bg-neutral-50">Add</button>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2" id="brand_variation_chips"></div>
+              </div>
+            </div>
+          </section>
 
-        <div class="form-field">
-          <label>Competitor Brands</label>
-          <p class="text-sm text-gray-500 mt-1 mb-2">
-            Enter competing brands your ads shouldn’t target.
-            <em>Example: "Zeiss", "Sony", "Apple", "Clorox"</em>
-          </p>
-          <div class="tag-input" data-field="competitor_brands">
-            <div class="tag-list" id="competitor_chips"></div>
-            <div class="tag-controls">
-              <input type="text" id="competitor_input" placeholder="Add brand" autocomplete="off">
-              <button type="button" id="competitor_add" class="tag-add" data-target="competitor_brands">Add</button>
+          <section class="rounded-2xl border bg-white shadow-sm p-6 md:p-8">
+            <div>
+              <h2 class="text-lg font-semibold text-neutral-900">Targeting Rules</h2>
+              <p class="mt-1 text-sm text-neutral-600">Clarify who competes with the brand and which searches to avoid.</p>
+            </div>
+            <div class="mt-6 space-y-6">
+              <div>
+                <label for="competitor_input" class="text-sm font-medium text-neutral-900">Competitor Brands</label>
+                <p id="competitor-help" class="mt-2 text-xs text-neutral-600">Enter competing brands your ads shouldn’t target.</p>
+                <div class="mt-2 flex flex-wrap gap-2" aria-hidden="true">
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Zeiss</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Sony</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Apple</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Clorox</span>
+                </div>
+                <div class="mt-2 flex gap-2">
+                  <input type="text" id="competitor_input" placeholder="Add brand" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="competitor-help">
+                  <button type="button" id="competitor_add" class="inline-flex items-center rounded-lg border px-3 h-11 text-sm text-neutral-700 hover:bg-neutral-50">Add</button>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2" id="competitor_chips"></div>
+              </div>
+
+              <div>
+                <label for="product_use_input" class="text-sm font-medium text-neutral-900">Product Uses</label>
+                <p id="product-use-help" class="mt-2 text-xs text-neutral-600">List contexts where shoppers use the product, not the product name.</p>
+                <div class="mt-2 flex flex-wrap gap-2" aria-hidden="true">
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Screen</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Television</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Laptop</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">Glasses</span>
+                </div>
+                <div class="mt-2 flex gap-2">
+                  <input type="text" id="product_use_input" placeholder="Add product use" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="product-use-help">
+                  <button type="button" id="product_use_add" class="inline-flex items-center rounded-lg border px-3 h-11 text-sm text-neutral-700 hover:bg-neutral-50">Add</button>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2" id="product_use_chips"></div>
+              </div>
+
+              <div>
+                <label for="auto_term_input" class="text-sm font-medium text-neutral-900">Auto-Negate Terms</label>
+                <p id="auto-term-help" class="mt-2 text-xs text-neutral-600">Add words that signal irrelevant or off-category searches.</p>
+                <div class="mt-2 flex flex-wrap gap-2" aria-hidden="true">
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">blu-ray</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">cd-rom</span>
+                  <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">projector bulb</span>
+                </div>
+                <div class="mt-2 flex gap-2">
+                  <input type="text" id="auto_term_input" placeholder="Add term" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="auto-term-help">
+                  <button type="button" id="auto_term_add" class="inline-flex items-center rounded-lg border px-3 h-11 text-sm text-neutral-700 hover:bg-neutral-50">Add</button>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-2" id="auto_term_chips"></div>
+              </div>
+
+              <div>
+                <label for="notes" class="text-sm font-medium text-neutral-900">Notes</label>
+                <p id="notes-help" class="mt-2 text-xs text-neutral-600">Share internal context or reminders for other analysts.</p>
+                <textarea id="notes" name="notes" rows="4" placeholder="Internal notes" class="mt-2 w-full rounded-lg border border-neutral-300 px-3 py-2 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="notes-help"></textarea>
+              </div>
+            </div>
+          </section>
+
+          <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <span id="last-updated" class="text-xs text-neutral-500"></span>
+            <div class="flex items-center justify-end gap-3">
+              <button id="btn-new" type="button" class="h-10 rounded-lg border px-4 text-sm text-neutral-700 hover:bg-neutral-50">New</button>
+              <button id="btn-delete" type="button" class="h-10 rounded-lg border border-red-200 bg-red-50 px-4 text-sm text-red-700 hover:bg-red-100" disabled>Delete</button>
+              <button id="btn-save" type="submit" class="h-10 rounded-lg bg-neutral-900 px-4 text-sm font-medium text-white hover:bg-neutral-800">Save</button>
             </div>
           </div>
-        </div>
 
-        <div class="form-field">
-          <label>Product Uses</label>
-          <p class="text-sm text-gray-500 mt-1 mb-2">
-            Enter surfaces or contexts where the product is used — not the product name.
-            <em>Example (Whoosh): "screen", "television", "laptop", "glasses"</em>
-          </p>
-          <div class="tag-input" data-field="product_uses">
-            <div class="tag-list" id="product_use_chips"></div>
-            <div class="tag-controls">
-              <input type="text" id="product_use_input" placeholder="Add product use" autocomplete="off">
-              <button type="button" id="product_use_add" class="tag-add" data-target="product_uses">Add</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-field">
-          <label>Auto-Negate Terms</label>
-          <p class="text-sm text-gray-500 mt-1 mb-2">
-            Enter words that usually mean irrelevant or off-category searches.
-            <em>Example (Whoosh): "blu-ray", "cd-rom", "projector bulb"</em>
-          </p>
-          <div class="tag-input" data-field="auto_negate_terms">
-            <div class="tag-list" id="auto_term_chips"></div>
-            <div class="tag-controls">
-              <input type="text" id="auto_term_input" placeholder="Add term" autocomplete="off">
-              <button type="button" id="auto_term_add" class="tag-add" data-target="auto_negate_terms">Add</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="form-field">
-          <label for="notes">Notes</label>
-          <p class="text-sm text-gray-500 mt-1 mb-2">
-            Optional internal comments or clarifications for other analysts.
-          </p>
-          <textarea id="notes" name="notes" rows="5" placeholder="Internal notes"></textarea>
-        </div>
-
-        <div class="actions" style="display:flex; gap:.5rem; align-items:center; margin-top:12px">
-          <button id="btn-save" class="btn btn-primary">Save</button>
-          <button id="btn-new"  class="btn">New</button>
-          <button id="btn-delete" class="btn btn-danger" disabled>Delete</button>
-          <span id="last-updated" style="margin-left:auto; font-size:12px; color:#667085"></span>
-        </div>
-
-        <input type="hidden" id="competitor_brands_json" />
-        <input type="hidden" id="product_uses_json" />
-        <input type="hidden" id="auto_negate_terms_json" />
-      </form>
+          <input type="hidden" id="competitor_brands_json" />
+          <input type="hidden" id="product_uses_json" />
+          <input type="hidden" id="auto_negate_terms_json" />
+          <input type="hidden" id="brand_variations_json" />
+        </form>
+      </div>
     </section>
   </main>
 

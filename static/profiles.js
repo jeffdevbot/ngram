@@ -8,12 +8,23 @@
   const selectEl = document.getElementById('profile-select');
   const brandEl = document.getElementById('brand_name');
   const notesEl = document.getElementById('notes');
+  const brandVariationsField = document.getElementById('brand-variations-field');
   const formEl = document.getElementById('profile-form');
 
   // Tag inputs
-  initTagInput('competitor', 'competitor_brands_json');
-  initTagInput('product_use', 'product_uses_json');
-  initTagInput('auto_term', 'auto_negate_terms_json');
+  const tagControls = {};
+  tagControls.competitor = initTagInput('competitor', 'competitor_brands_json', {
+    emptyLabel: 'No competitor brands yet.',
+  });
+  tagControls.product_use = initTagInput('product_use', 'product_uses_json', {
+    emptyLabel: 'No product uses yet.',
+  });
+  tagControls.auto_term = initTagInput('auto_term', 'auto_negate_terms_json', {
+    emptyLabel: 'No terms yet.',
+  });
+  tagControls.brand_variation = initTagInput('brand_variation', 'brand_variations_json', {
+    emptyLabel: 'No variations yet.',
+  });
 
   const btnSave = document.getElementById('btn-save');
   const btnFormNew = document.getElementById('btn-new');
@@ -36,6 +47,12 @@
   let currentId = null;
   let allProfiles = [];
   let isDirty = false;
+  let brandVariationsKnown = false;
+  let brandVariationsVisible = false;
+  let brandVariationsWarned = false;
+  let brandVariationsProbed = false;
+
+  setBrandVariationsVisible(false);
 
   function setDirty(val) {
     isDirty = !!val;
@@ -97,7 +114,7 @@
         currentId = id;
         if (btnDelete) btnDelete.disabled = false;
         const row = await fetchOne(id);
-        writeForm(row);
+        writeForm(row, { fromServer: true });
       };
     if (formEl) formEl.addEventListener('submit', (evt) => evt.preventDefault());
     if (formEl) {
@@ -142,7 +159,7 @@
   }
 
   function readForm() {
-    return {
+    const payload = {
       brand_name: (brandEl?.value || '').trim(),
       competitor_brands: getArray('competitor_brands_json'),
       product_uses: getArray('product_uses_json'),
@@ -150,14 +167,20 @@
       notes: notesEl?.value || '',
       updated_by: session?.user?.email || null,
     };
+    if (brandVariationsVisible) {
+      payload.brand_variations = getArray('brand_variations_json');
+    }
+    return payload;
   }
 
-  function writeForm(row = {}) {
+  function writeForm(row = {}, options = {}) {
+    const { fromServer = false } = options;
     if (brandEl) brandEl.value = row.brand_name || '';
     setArray('competitor_brands_json', row.competitor_brands || []);
     setArray('product_uses_json', row.product_uses || []);
     setArray('auto_negate_terms_json', row.auto_negate_terms || []);
     if (notesEl) notesEl.value = row.notes || '';
+    handleBrandVariations(row, fromServer);
     if (lastUpd) {
       lastUpd.textContent =
         row.updated_at && row.updated_by
@@ -187,6 +210,7 @@
     console.log('[profiles] got', allProfiles.length, 'profiles');
 
     renderSelect();
+    await ensureBrandVariationsProbe();
   }
 
   function renderSelect() {
@@ -234,6 +258,7 @@
       notes: '',
       updated_at: null,
       updated_by: null,
+      ...(brandVariationsKnown ? { brand_variations: [] } : {}),
     });
   }
 
@@ -304,7 +329,7 @@
     if (currentId && selectEl) selectEl.value = currentId;
     const fresh = currentId ? await fetchOne(currentId) : null;
     if (fresh) {
-      writeForm(fresh);
+      writeForm(fresh, { fromServer: true });
       if (btnDelete) btnDelete.disabled = false;
     } else {
       currentId = null;
@@ -338,7 +363,8 @@
   }
 
   // ----- Minimal tag input helpers -----
-  function initTagInput(prefix, hiddenId) {
+  function initTagInput(prefix, hiddenId, options = {}) {
+    const { emptyLabel = 'No entries yet.' } = options;
     const input = document.getElementById(`${prefix}_input`);
     const addBtn = document.getElementById(`${prefix}_add`);
     const chips = document.getElementById(`${prefix}_chips`);
@@ -363,18 +389,27 @@
     function render() {
       if (!chips) return;
       const arr = getArray(hiddenId);
-      chips.innerHTML =
-        arr
-          .map(
-            (x) => `
-        <span class="chip" style="display:inline-flex; align-items:center; gap:6px; background:#eef2ff; border-radius:999px; padding:4px 8px; margin:3px">
-          ${x}
-          <button aria-label="remove" data-val="${x}" style="border:none;background:transparent;cursor:pointer">×</button>
-        </span>`,
-          )
-          .join('') || `<div style="color:#98a2b3">No entries yet</div>`;
+      if (!arr.length) {
+        chips.innerHTML = `<span class="text-xs text-neutral-400">${emptyLabel}</span>`;
+      } else {
+        chips.innerHTML = arr
+          .map((x) => {
+            const safe = escapeHtml(x);
+            const encoded = encodeURIComponent(x);
+            return `
+              <span class="inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs text-neutral-700 bg-neutral-50">
+                <span>${safe}</span>
+                <button type="button" class="ml-1 inline-flex items-center justify-center rounded-full px-1 text-xs text-neutral-500 hover:text-neutral-900" aria-label="Remove ${safe}" data-val="${encoded}">×</button>
+              </span>
+            `;
+          })
+          .join('');
+      }
       chips.querySelectorAll('button[data-val]').forEach((b) => {
-        b.onclick = () => remove(b.getAttribute('data-val'));
+        b.onclick = () => {
+          const encoded = b.getAttribute('data-val');
+          remove(encoded ? decodeURIComponent(encoded) : encoded);
+        };
       });
     }
     input?.addEventListener('keydown', (e) => {
@@ -389,12 +424,90 @@
 
     input?.closest('form')?.addEventListener('reset', render);
     if (chips) chips._render = render;
+    return {
+      setDisabled(disabled) {
+        if (input) input.disabled = !!disabled;
+        if (addBtn) addBtn.disabled = !!disabled;
+      },
+      render,
+    };
   }
 
   function renderChips() {
-    ['competitor', 'product_use', 'auto_term'].forEach((p) => {
+    ['competitor', 'product_use', 'auto_term', 'brand_variation'].forEach((p) => {
       const chips = document.getElementById(`${p}_chips`);
       if (chips && typeof chips._render === 'function') chips._render();
     });
+  }
+
+  function handleBrandVariations(row, fromServer) {
+    const hasKey = Object.prototype.hasOwnProperty.call(row, 'brand_variations');
+    if (hasKey) {
+      brandVariationsKnown = true;
+      setBrandVariationsVisible(true);
+      setArray('brand_variations_json', row.brand_variations || []);
+    } else if (brandVariationsKnown) {
+      setBrandVariationsVisible(true);
+      setArray('brand_variations_json', row.brand_variations || []);
+    } else {
+      brandVariationsKnown = false;
+      setBrandVariationsVisible(false);
+      if (fromServer) warnBrandVariationsMissing();
+    }
+    if (brandVariationsVisible) {
+      const chips = document.getElementById('brand_variation_chips');
+      chips?._render?.();
+    }
+  }
+
+  function setBrandVariationsVisible(visible) {
+    brandVariationsVisible = !!visible;
+    if (!brandVariationsField) return;
+    brandVariationsField.classList.toggle('hidden', !visible);
+    if (!visible) {
+      brandVariationsField.setAttribute('aria-hidden', 'true');
+      setArray('brand_variations_json', []);
+    } else {
+      brandVariationsField.removeAttribute('aria-hidden');
+    }
+    tagControls.brand_variation?.setDisabled(!visible);
+  }
+
+  async function ensureBrandVariationsProbe() {
+    if (brandVariationsProbed) return;
+    brandVariationsProbed = true;
+    try {
+      const { error } = await sb
+        .from('client_profiles')
+        .select('brand_variations')
+        .limit(1);
+      if (error) {
+        console.debug('[profiles] brand_variations probe error', error);
+        brandVariationsKnown = false;
+        setBrandVariationsVisible(false);
+        warnBrandVariationsMissing();
+        return;
+      }
+      brandVariationsKnown = true;
+      setBrandVariationsVisible(true);
+      renderChips();
+    } catch (err) {
+      console.debug('[profiles] brand_variations probe threw', err);
+    }
+  }
+
+  function warnBrandVariationsMissing() {
+    if (brandVariationsWarned) return;
+    console.warn('brand_variations not present; field hidden');
+    brandVariationsWarned = true;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
   }
 })();
