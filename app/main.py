@@ -18,7 +18,6 @@ import io, re
 import time, tempfile, gc
 
 from .profiles import get_profile
-from .routes_classify import router as classify_router
 # psutil is preferred for RSS; fall back to resource if unavailable
 try:
     import psutil  # added to requirements.txt
