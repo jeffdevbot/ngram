@@ -8,7 +8,6 @@
   const selectEl = document.getElementById('profile-select');
   const brandEl = document.getElementById('brand_name');
   const notesEl = document.getElementById('notes');
-  const brandVariationsField = document.getElementById('brand-variations-field');
   const formEl = document.getElementById('profile-form');
 
   // Tag inputs
@@ -47,12 +46,6 @@
   let currentId = null;
   let allProfiles = [];
   let isDirty = false;
-  let brandVariationsKnown = false;
-  let brandVariationsVisible = false;
-  let brandVariationsWarned = false;
-  let brandVariationsProbed = false;
-
-  setBrandVariationsVisible(false);
 
   function setDirty(val) {
     isDirty = !!val;
@@ -114,7 +107,7 @@
         currentId = id;
         if (btnDelete) btnDelete.disabled = false;
         const row = await fetchOne(id);
-        writeForm(row, { fromServer: true });
+        writeForm(row);
       };
     if (formEl) formEl.addEventListener('submit', (evt) => evt.preventDefault());
     if (formEl) {
@@ -159,28 +152,24 @@
   }
 
   function readForm() {
-    const payload = {
+    return {
       brand_name: (brandEl?.value || '').trim(),
       competitor_brands: getArray('competitor_brands_json'),
       product_uses: getArray('product_uses_json'),
       auto_negate_terms: getArray('auto_negate_terms_json'),
+      brand_variations: getArray('brand_variations_json'),
       notes: notesEl?.value || '',
       updated_by: session?.user?.email || null,
     };
-    if (brandVariationsVisible) {
-      payload.brand_variations = getArray('brand_variations_json');
-    }
-    return payload;
   }
 
-  function writeForm(row = {}, options = {}) {
-    const { fromServer = false } = options;
+  function writeForm(row = {}) {
     if (brandEl) brandEl.value = row.brand_name || '';
     setArray('competitor_brands_json', row.competitor_brands || []);
     setArray('product_uses_json', row.product_uses || []);
     setArray('auto_negate_terms_json', row.auto_negate_terms || []);
     if (notesEl) notesEl.value = row.notes || '';
-    handleBrandVariations(row, fromServer);
+    setArray('brand_variations_json', row.brand_variations || []);
     if (lastUpd) {
       lastUpd.textContent =
         row.updated_at && row.updated_by
@@ -210,7 +199,6 @@
     console.log('[profiles] got', allProfiles.length, 'profiles');
 
     renderSelect();
-    await ensureBrandVariationsProbe();
   }
 
   function renderSelect() {
@@ -255,10 +243,10 @@
       competitor_brands: [],
       product_uses: [],
       auto_negate_terms: [],
+      brand_variations: [],
       notes: '',
       updated_at: null,
       updated_by: null,
-      ...(brandVariationsKnown ? { brand_variations: [] } : {}),
     });
   }
 
@@ -329,7 +317,7 @@
     if (currentId && selectEl) selectEl.value = currentId;
     const fresh = currentId ? await fetchOne(currentId) : null;
     if (fresh) {
-      writeForm(fresh, { fromServer: true });
+      writeForm(fresh);
       if (btnDelete) btnDelete.disabled = false;
     } else {
       currentId = null;
@@ -438,68 +426,6 @@
       const chips = document.getElementById(`${p}_chips`);
       if (chips && typeof chips._render === 'function') chips._render();
     });
-  }
-
-  function handleBrandVariations(row, fromServer) {
-    const hasKey = Object.prototype.hasOwnProperty.call(row, 'brand_variations');
-    if (hasKey) {
-      brandVariationsKnown = true;
-      setBrandVariationsVisible(true);
-      setArray('brand_variations_json', row.brand_variations || []);
-    } else if (brandVariationsKnown) {
-      setBrandVariationsVisible(true);
-      setArray('brand_variations_json', row.brand_variations || []);
-    } else {
-      brandVariationsKnown = false;
-      setBrandVariationsVisible(false);
-      if (fromServer) warnBrandVariationsMissing();
-    }
-    if (brandVariationsVisible) {
-      const chips = document.getElementById('brand_variation_chips');
-      chips?._render?.();
-    }
-  }
-
-  function setBrandVariationsVisible(visible) {
-    brandVariationsVisible = !!visible;
-    if (!brandVariationsField) return;
-    brandVariationsField.classList.toggle('hidden', !visible);
-    if (!visible) {
-      brandVariationsField.setAttribute('aria-hidden', 'true');
-      setArray('brand_variations_json', []);
-    } else {
-      brandVariationsField.removeAttribute('aria-hidden');
-    }
-    tagControls.brand_variation?.setDisabled(!visible);
-  }
-
-  async function ensureBrandVariationsProbe() {
-    if (brandVariationsProbed) return;
-    brandVariationsProbed = true;
-    try {
-      const { error } = await sb
-        .from('client_profiles')
-        .select('brand_variations')
-        .limit(1);
-      if (error) {
-        console.debug('[profiles] brand_variations probe error', error);
-        brandVariationsKnown = false;
-        setBrandVariationsVisible(false);
-        warnBrandVariationsMissing();
-        return;
-      }
-      brandVariationsKnown = true;
-      setBrandVariationsVisible(true);
-      renderChips();
-    } catch (err) {
-      console.debug('[profiles] brand_variations probe threw', err);
-    }
-  }
-
-  function warnBrandVariationsMissing() {
-    if (brandVariationsWarned) return;
-    console.warn('brand_variations not present; field hidden');
-    brandVariationsWarned = true;
   }
 
   function escapeHtml(str) {
