@@ -18,7 +18,6 @@ import io, re
 import time, tempfile, gc
 
 from .profiles import get_profile
-from .rules_engine import classify_with_cache
 from .routes_classify import router as classify_router
 # psutil is preferred for RSS; fall back to resource if unavailable
 try:
@@ -757,8 +756,6 @@ async def process_report(
             status_code=500, detail="Failed to load client profile (upstream)."
         ) from exc
 
-    brand_cache_id = str(brand_id_value)
-
     total = 0
     CHUNK = 1024 * 1024 * 2  # 2 MB
     with tempfile.NamedTemporaryFile(delete=False) as tmp:
@@ -808,20 +805,20 @@ async def process_report(
             ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
         ].copy()
 
-        raw_terms = raw["Search Term"].astype(str).tolist() if not raw.empty else []
-        labels: list[str] = []
-        reasons: list[str] = []
-        ne_np_values: list[str] = []
-        for original_term in raw_terms:
-            label, reason, _ = classify_with_cache(brand_cache_id, original_term, profile)
-            labels.append(label)
-            reasons.append(reason)
-            ne_np_values.append("NP" if label == "Competitor" else "")
-
-        raw.insert(6, "Label", labels)
-        raw.insert(7, "Reason", reasons)
-        raw["NE/NP"] = ne_np_values
+        raw["NE/NP"] = ""
         raw["Comments"] = ""
+        raw = raw[
+            [
+                "Search Term",
+                "Impression",
+                "Click",
+                "Spend",
+                "Order 14d",
+                "Sales 14d",
+                "NE/NP",
+                "Comments",
+            ]
+        ]
 
         notes = list(cat_notes)
         if mono.empty:
