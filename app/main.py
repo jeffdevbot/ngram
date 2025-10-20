@@ -16,6 +16,8 @@ import pandas as pd
 import numpy as np
 import io, re
 import time, tempfile, gc
+import unicodedata
+from typing import Dict, Optional
 
 from .profiles import get_profile
 # psutil is preferred for RSS; fall back to resource if unavailable
@@ -146,11 +148,71 @@ def healthz():
 # ── Regex helpers ──────────────────────────────────────────────────────────────
 ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
 TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
+_MATCH_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
+_MATCH_SPACE_RE = re.compile(r"\s+")
+TAG_COLUMNS = ["Competitor", "Product Use", "Auto-Negate", "LLM"]
 
 def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
     q = TOKEN_RE.sub(" ", q)
     return re.sub(r"\s+", " ", q).strip()
+
+
+def _normalize_for_matching(text: str) -> str:
+    if text is None:
+        return ""
+    norm = unicodedata.normalize("NFKC", str(text))
+    norm = norm.lower()
+    norm = _MATCH_PUNCT_RE.sub(" ", norm)
+    norm = _MATCH_SPACE_RE.sub(" ", norm)
+    return norm.strip()
+
+
+def _build_phrase_pattern(values: list[str]) -> Optional[re.Pattern]:
+    seen: set[str] = set()
+    parts: list[str] = []
+    for value in values:
+        normalized = _normalize_for_matching(value)
+        if not normalized or normalized in seen:
+            continue
+        seen.add(normalized)
+        tokens = normalized.split(" ")
+        if not tokens:
+            continue
+        phrase = r"\s+".join(re.escape(tok) for tok in tokens)
+        parts.append(rf"(?:^|\s){phrase}(?:\s|$)")
+    if not parts:
+        return None
+    combined = "|".join(f"(?:{p})" for p in parts)
+    return re.compile(combined)
+
+
+def _append_search_term_tags(
+    raw_df: pd.DataFrame,
+    pattern_map: Dict[str, Optional[re.Pattern]],
+) -> tuple[pd.DataFrame, Dict[str, int]]:
+    counts = {"Competitor": 0, "Product Use": 0, "Auto-Negate": 0}
+
+    if raw_df.empty:
+        for column in TAG_COLUMNS:
+            raw_df[column] = ""
+        ordered = [c for c in raw_df.columns if c not in TAG_COLUMNS] + TAG_COLUMNS
+        return raw_df.loc[:, ordered], counts
+
+    normalized = raw_df["Search Term"].map(_normalize_for_matching)
+    for column in ("Competitor", "Product Use", "Auto-Negate"):
+        pattern = pattern_map.get(column)
+        if pattern is None:
+            mask = pd.Series(False, index=raw_df.index)
+        else:
+            mask = normalized.str.contains(pattern, regex=True, na=False)
+        raw_df[column] = np.where(mask, "Y", "")
+        counts[column] = int(mask.sum())
+
+    raw_df["LLM"] = ""
+
+    ordered = [c for c in raw_df.columns if c not in TAG_COLUMNS] + TAG_COLUMNS
+    return raw_df.loc[:, ordered], counts
 
 # ── Numeric sanitizer (currency/format agnostic, dot-decimal only) ────────────
 NUMERIC_COLS = ["Impression","Click","Spend","Order 14d","Sales 14d"]
@@ -744,13 +806,11 @@ async def process_report(
         raise HTTPException(status_code=401, detail="Invalid or missing token.")
 
     try:
-        await get_profile(str(brand_id_value), access_token=access_token)
+        profile = await get_profile(str(brand_id_value), access_token=access_token)
     except HTTPException as exc:
         raise exc
     except Exception as exc:  # pragma: no cover - defensive guard
-        raise HTTPException(
-            status_code=500, detail="Failed to load client profile (upstream)."
-        ) from exc
+        raise HTTPException(status_code=503, detail="supabase_unavailable") from exc
 
     total = 0
     CHUNK = 1024 * 1024 * 2  # 2 MB
@@ -785,6 +845,14 @@ async def process_report(
     except OSError:
         pass
 
+    pattern_map = {
+        "Competitor": _build_phrase_pattern(profile.competitor_brands),
+        "Product Use": _build_phrase_pattern(profile.product_uses),
+        "Auto-Negate": _build_phrase_pattern(profile.auto_negate_terms),
+    }
+
+    tag_totals = {"Competitor": 0, "Product Use": 0, "Auto-Negate": 0}
+
     campaign_items = []
     for camp, sub in df.groupby("Campaign Name"):
         cname = str(camp)
@@ -816,6 +884,10 @@ async def process_report(
             ]
         ]
 
+        raw, counts = _append_search_term_tags(raw, pattern_map)
+        for key, value in counts.items():
+            tag_totals[key] += value
+
         notes = list(cat_notes)
         if mono.empty:
             notes.append("Monogram table has no rows.")
@@ -838,6 +910,14 @@ async def process_report(
                 "notes": notes,
             }
         )
+
+    logger.info(
+        "[tagging] client=%s competitor=%d product_use=%d auto_negate=%d",
+        brand_id_value,
+        tag_totals["Competitor"],
+        tag_totals["Product Use"],
+        tag_totals["Auto-Negate"],
+    )
 
     if not campaign_items:
         raise HTTPException(status_code=400, detail="No eligible campaigns after filters (Ex./SD*).")

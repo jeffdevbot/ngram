@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 
 from fastapi import HTTPException
 from supabase import Client, create_client
@@ -25,6 +25,10 @@ _ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
 
 _SERVICE_CLIENT: Optional[Client] = None
 _PROFILE_CACHE: Dict[str, BrandProfile] = {}
+
+
+def _cache_key(value: str) -> str:
+    return value.strip().lower()
 
 
 def _ensure_supabase_config() -> None:
@@ -69,7 +73,54 @@ def _ensure_list(value: Any) -> List[str]:
     return result
 
 
-async def _fetch_profile_row(brand_id: str, access_token: Optional[str]) -> Dict[str, Any]:
+def _normalise_response_data(data: Any) -> List[Dict[str, Any]]:
+    if not data:
+        return []
+    if isinstance(data, list):
+        return [dict(item) for item in data if item is not None]
+    return [dict(data)]
+
+
+async def _query_profiles(client: Client, column: str, value: str) -> List[Dict[str, Any]]:
+    def _execute() -> List[Dict[str, Any]]:
+        try:
+            response = (
+                client.table("client_profiles")
+                .select(
+                    "id, brand_name, competitor_brands, product_uses, auto_negate_terms, notes"
+                )
+                .eq(column, value)
+                .execute()
+            )
+        except Exception as exc:  # pragma: no cover - network/SDK errors
+            raise HTTPException(status_code=503, detail="supabase_unavailable") from exc
+
+        error = getattr(response, "error", None)
+        if error:
+            raise HTTPException(status_code=503, detail="supabase_unavailable")
+
+        return _normalise_response_data(getattr(response, "data", None))
+
+    return await asyncio.to_thread(_execute)
+
+
+def _cache_store(profile: BrandProfile, keys: Iterable[str]) -> None:
+    for key in keys:
+        if not key:
+            continue
+        _PROFILE_CACHE[_cache_key(key)] = profile
+
+
+async def get_profile(identifier: str, access_token: Optional[str] = None) -> BrandProfile:
+    """Fetch a client profile from Supabase and return a ``BrandProfile`` instance."""
+    identifier = str(identifier or "").strip()
+    if not identifier:
+        raise HTTPException(status_code=400, detail="unknown_client")
+
+    cache_lookup_key = _cache_key(identifier)
+    if _SERVICE_ROLE_KEY and cache_lookup_key in _PROFILE_CACHE:
+        return _PROFILE_CACHE[cache_lookup_key]
+
     _ensure_supabase_config()
 
     if _SERVICE_ROLE_KEY:
@@ -79,43 +130,29 @@ async def _fetch_profile_row(brand_id: str, access_token: Optional[str]) -> Dict
             raise HTTPException(status_code=401, detail="Invalid or missing token.")
         client = _create_token_client(access_token)
 
-    def _execute() -> Dict[str, Any]:
-        try:
-            response = (
-                client.table("client_profiles")
-                .select(
-                    "brand_name, competitor_brands, product_uses, auto_negate_terms, notes"
-                )
-                .eq("id", brand_id)
-                .single()
-                .execute()
-            )
-        except Exception as exc:  # pragma: no cover - defensive against SDK surprises
-            raise HTTPException(
-                status_code=500, detail="Failed to load client profile (upstream)."
-            ) from exc
+    search_columns = ["id"]
+    if "brand_name" not in search_columns:
+        search_columns.append("brand_name")
 
-        error = getattr(response, "error", None)
-        if error:
-            raise HTTPException(status_code=500, detail="Failed to load client profile (upstream).")
+    row: Optional[Dict[str, Any]] = None
+    for column in search_columns:
+        if column == "id":
+            rows = await _query_profiles(client, column, identifier)
+            if len(rows) == 1:
+                row = rows[0]
+                break
+            if len(rows) > 1:
+                raise HTTPException(status_code=400, detail="ambiguous_client")
+            continue
+        rows = await _query_profiles(client, column, identifier)
+        if len(rows) == 1:
+            row = rows[0]
+            break
+        if len(rows) > 1:
+            raise HTTPException(status_code=400, detail="ambiguous_client")
 
-        data = getattr(response, "data", None)
-        if not data:
-            raise HTTPException(status_code=404, detail="Client profile not found.")
-        return data
-
-    return await asyncio.to_thread(_execute)
-
-
-async def get_profile(brand_id: str, access_token: Optional[str] = None) -> BrandProfile:
-    """Fetch a client profile from Supabase and return a ``BrandProfile`` instance."""
-    if not brand_id:
-        raise HTTPException(status_code=404, detail="Client profile not found.")
-
-    if _SERVICE_ROLE_KEY and brand_id in _PROFILE_CACHE:
-        return _PROFILE_CACHE[brand_id]
-
-    row = await _fetch_profile_row(brand_id, access_token)
+    if row is None:
+        raise HTTPException(status_code=400, detail="unknown_client")
 
     profile = BrandProfile(
         name=str(row.get("brand_name", "")).strip(),
@@ -124,8 +161,11 @@ async def get_profile(brand_id: str, access_token: Optional[str] = None) -> Bran
         auto_negate_terms=_ensure_list(row.get("auto_negate_terms")),
         notes=(str(row.get("notes")) if row.get("notes") not in (None, "") else None),
     )
+
     if _SERVICE_ROLE_KEY:
-        _PROFILE_CACHE[brand_id] = profile
+        cache_keys = {identifier, row.get("id", ""), row.get("brand_name", "")}
+        _cache_store(profile, cache_keys)
+
     return profile
 
 
