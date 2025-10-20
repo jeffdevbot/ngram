@@ -18,6 +18,7 @@ import io, re
 import time, tempfile, gc
 
 from .profiles import get_profile
+from .routes_classify import router as classify_router
 # psutil is preferred for RSS; fall back to resource if unavailable
 try:
     import psutil  # added to requirements.txt
@@ -801,8 +802,6 @@ async def process_report(
             ["Search Term", "Impression", "Click", "Spend", "Order 14d", "Sales 14d"]
         ].copy()
 
-        raw["Label"] = ""
-        raw["Reason"] = ""
         raw["NE/NP"] = ""
         raw["Comments"] = ""
         raw = raw[
@@ -813,8 +812,6 @@ async def process_report(
                 "Spend",
                 "Order 14d",
                 "Sales 14d",
-                "Label",
-                "Reason",
                 "NE/NP",
                 "Comments",
             ]
