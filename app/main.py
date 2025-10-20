@@ -17,7 +17,7 @@ import numpy as np
 import io, re
 import time, tempfile, gc
 import unicodedata
-from typing import Dict, Optional
+from typing import Dict, Optional, Iterable
 
 from .profiles import get_profile
 # psutil is preferred for RSS; fall back to resource if unavailable
@@ -150,7 +150,8 @@ ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
 TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 _MATCH_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _MATCH_SPACE_RE = re.compile(r"\s+")
-TAG_COLUMNS = ["Competitor", "Product Use", "Auto-Negate", "LLM"]
+TAG_COLUMNS = ["Irrelevant", "Brand", "Competitor", "LLM"]
+NAVY_TAG_COLUMNS = {"Irrelevant", "Brand", "Competitor"}
 
 def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
@@ -191,16 +192,16 @@ def _append_search_term_tags(
     raw_df: pd.DataFrame,
     pattern_map: Dict[str, Optional[re.Pattern]],
 ) -> tuple[pd.DataFrame, Dict[str, int]]:
-    counts = {"Competitor": 0, "Product Use": 0, "Auto-Negate": 0}
+    counts = {"Irrelevant": 0, "Brand": 0, "Competitor": 0}
 
     if raw_df.empty:
         for column in TAG_COLUMNS:
             raw_df[column] = ""
-        ordered = [c for c in raw_df.columns if c not in TAG_COLUMNS] + TAG_COLUMNS
+        ordered = _order_search_term_columns(raw_df.columns)
         return raw_df.loc[:, ordered], counts
 
     normalized = raw_df["Search Term"].map(_normalize_for_matching)
-    for column in ("Competitor", "Product Use", "Auto-Negate"):
+    for column in ("Irrelevant", "Brand", "Competitor"):
         pattern = pattern_map.get(column)
         if pattern is None:
             mask = pd.Series(False, index=raw_df.index)
@@ -211,8 +212,23 @@ def _append_search_term_tags(
 
     raw_df["LLM"] = ""
 
-    ordered = [c for c in raw_df.columns if c not in TAG_COLUMNS] + TAG_COLUMNS
+    ordered = _order_search_term_columns(raw_df.columns)
     return raw_df.loc[:, ordered], counts
+
+
+def _order_search_term_columns(columns: Iterable[str]) -> list[str]:
+    """Return the desired Search Term column order."""
+    non_tag = [
+        col
+        for col in columns
+        if col not in TAG_COLUMNS and col not in ("NE/NP", "Comments")
+    ]
+    ordered = list(non_tag)
+    ordered.extend(TAG_COLUMNS)
+    for trailing in ("NE/NP", "Comments"):
+        if trailing in columns:
+            ordered.append(trailing)
+    return ordered
 
 # ── Numeric sanitizer (currency/format agnostic, dot-decimal only) ────────────
 NUMERIC_COLS = ["Impression","Click","Spend","Order 14d","Sales 14d"]
@@ -845,13 +861,14 @@ async def process_report(
     except OSError:
         pass
 
+    brand_terms = [profile.name] if profile.name else []
     pattern_map = {
+        "Irrelevant": _build_phrase_pattern(profile.auto_negate_terms),
+        "Brand": _build_phrase_pattern(brand_terms),
         "Competitor": _build_phrase_pattern(profile.competitor_brands),
-        "Product Use": _build_phrase_pattern(profile.product_uses),
-        "Auto-Negate": _build_phrase_pattern(profile.auto_negate_terms),
     }
 
-    tag_totals = {"Competitor": 0, "Product Use": 0, "Auto-Negate": 0}
+    tag_totals = {"Irrelevant": 0, "Brand": 0, "Competitor": 0}
 
     campaign_items = []
     for camp, sub in df.groupby("Campaign Name"):
@@ -912,11 +929,11 @@ async def process_report(
         )
 
     logger.info(
-        "[tagging] client=%s competitor=%d product_use=%d auto_negate=%d",
+        "[tagging] client=%s competitor=%d brand=%d irrelevant=%d",
         brand_id_value,
         tag_totals["Competitor"],
-        tag_totals["Product Use"],
-        tag_totals["Auto-Negate"],
+        tag_totals["Brand"],
+        tag_totals["Irrelevant"],
     )
 
     if not campaign_items:
@@ -950,6 +967,9 @@ async def process_report(
 
         # Formats
         header_fmt = book.add_format({"bg_color": "#FFCC99", "bold": False, "border": 1})
+        navy_tag_hdr_fmt = book.add_format(
+            {"bg_color": "#0B3D91", "bold": False, "border": 1, "font_color": "#FFFFFF"}
+        )
         grey_hdr_fmt = book.add_format({"bg_color": "#F2F2F2", "bold": True, "border": 1})
         title_fmt = book.add_format({"bold": True, "underline": True, "bottom": 2, "bottom_color": "#0077CC"})
         pct_fmt = book.add_format({"num_format": "0.00%"})
@@ -962,7 +982,12 @@ async def process_report(
             ws.write(START_ROW + 0, start_col, title, title_fmt)
             cols = list(dfx.columns)
             for j, col in enumerate(cols):
-                fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
+                if col in NAVY_TAG_COLUMNS:
+                    fmt = navy_tag_hdr_fmt
+                elif col in ("NE/NP", "Comments"):
+                    fmt = grey_hdr_fmt
+                else:
+                    fmt = header_fmt
                 ws.write(START_ROW + 2, start_col + j, col, fmt)
             for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
                 for j, val in enumerate(row):
