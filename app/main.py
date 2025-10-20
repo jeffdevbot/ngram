@@ -94,9 +94,6 @@ def require_user(
     return payload
 
 
-app.include_router(classify_router, dependencies=[Depends(require_user)])
-
-
 # ── CORS ───────────────────────────────────────────────────────────────────────
 DEFAULT_ALLOWED = ",".join([
     "https://ngram.ecomlabs.ca",
@@ -748,7 +745,7 @@ async def process_report(
         raise HTTPException(status_code=401, detail="Invalid or missing token.")
 
     try:
-        profile = await get_profile(str(brand_id_value), access_token=access_token)
+        await get_profile(str(brand_id_value), access_token=access_token)
     except HTTPException as exc:
         raise exc
     except Exception as exc:  # pragma: no cover - defensive guard
