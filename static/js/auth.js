@@ -14,7 +14,7 @@ let currentSession = null;
 let syncSessionPromise = null;
 let toastHideTimer;
 
-const BRAND_ENDPOINT_RE = /\/(process|classify)(?:$|[/?#])/;
+const BRAND_ENDPOINT_RE = /\/process(?:$|[/?#])/;
 
 function getSelectedBrandIdentifier() {
   const provider = window.__getSelectedBrandId;
