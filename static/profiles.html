@@ -71,11 +71,11 @@
                 <input type="text" id="brand_name" name="brand_name" required placeholder="Acme Home" autocomplete="off" class="mt-2 h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="brand-name-help">
                 <p id="brand-name-help" class="mt-2 text-xs text-neutral-600">Brand names must be unique.</p>
               </div>
-              <div id="brand-variations-field" class="hidden">
+              <div id="brand-variations-field">
                 <label for="brand_variation_input" class="text-sm font-medium text-neutral-900">Brand Name Variations</label>
-                <p id="brand-variations-help" class="mt-2 text-xs text-neutral-600">Alternate spellings, plurals, shorthand used by shoppers.</p>
+                <p id="brand-variations-help" class="mt-2 text-xs text-neutral-600">Enter alternate spellings or variations of your brand name (e.g., misspellings, plurals, shorthand).</p>
                 <div class="mt-2 flex gap-2">
-                  <input type="text" id="brand_variation_input" placeholder="Add variation" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="brand-variations-help">
+                  <input type="text" id="brand_variation_input" placeholder="Add variation (e.g., &quot;Whoosh&quot;, &quot;Whosh&quot;, &quot;Woosh&quot;)" autocomplete="off" class="h-11 w-full rounded-lg border border-neutral-300 px-3 placeholder:text-neutral-400 focus:border-neutral-800 focus:ring-neutral-800" aria-describedby="brand-variations-help">
                   <button type="button" id="brand_variation_add" class="inline-flex items-center rounded-lg border px-3 h-11 text-sm text-neutral-700 hover:bg-neutral-50">Add</button>
                 </div>
                 <div class="mt-2 flex flex-wrap gap-2" id="brand_variation_chips"></div>
