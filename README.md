@@ -1,6 +1,6 @@
 # Ecomlabs N-Gram Processor (FastAPI)
 
-A FastAPI service that accepts BackView Search Term Reports, verifies Supabase-authenticated uploads, and produces Excel workbooks with n-gram analysis per campaign. The UI is a static page served from `/` with Supabase OAuth guarding uploads and streaming downloads via `authorizedUpload()`. A companion `/profiles` route exposes a Supabase-backed client profile manager for capturing brand context (competitors, product uses, auto-negate terms, and notes) used by the Ecomlabs team.
+A FastAPI service that accepts BackView Search Term Reports, verifies Supabase-authenticated uploads, and produces Excel workbooks with n-gram analysis per campaign. The UI is a static page served from `/` with Supabase OAuth guarding uploads and streaming downloads via `authorizedUpload()`. A companion `/profiles` route exposes a Supabase-backed client profile manager for capturing brand context (brand name variations, competitors, product uses, auto-negate terms, and notes) used by the Ecomlabs team.
 
 ## Authentication
 - Google OAuth is handled by Supabase (hosted project: `iqkmygvncovwdxagewal`).
@@ -31,7 +31,7 @@ When `SUPABASE_URL` or `SUPABASE_ANON_KEY` are missing, both UI pages render but
 - Protected by the same Supabase Google OAuth flow as the upload UI.
 - Shows the signed-in user in the header and reuses the global sign-in/out buttons from `static/js/auth.js`.
 - Renders a searchable dropdown of rows from the Supabase `client_profiles` table and enables create, update, and delete actions without page reloads.
-- Supports quick-add tag chips for **Competitor Brands**, **Product Uses**, and **Auto-Negate Terms** (stored as text arrays). Notes are stored as free-form text, and `updated_by` captures the signed-in user’s email.
+- Supports quick-add tag chips for **Brand Name Variations**, **Competitor Brands**, **Product Uses**, and **Auto-Negate Terms** (stored as text arrays). Notes are stored as free-form text, and `updated_by` captures the signed-in user’s email.
 - Provides keyboard shortcuts:
   - <kbd>⌘/Ctrl</kbd> + <kbd>S</kbd> saves the active profile.
   - <kbd>⌘/Ctrl</kbd> + <kbd>K</kbd> focuses the client selector and opens the browser’s native picker.
@@ -44,6 +44,7 @@ Create a `client_profiles` table with the following columns (types shown as Supa
 | --- | --- | --- |
 | `id` | `uuid` (default `gen_random_uuid()`) | Primary key referenced by the dropdown. |
 | `brand_name` | `text` | Must be unique; duplicate saves overwrite the existing row. |
+| `brand_variations` | `text[]` | Optional list of alternate spellings collected by the Brand Name Variations chips. |
 | `competitor_brands` | `text[]` | Optional list captured by the chips UI. |
 | `product_uses` | `text[]` | Optional list captured by the chips UI. |
 | `auto_negate_terms` | `text[]` | Optional list captured by the chips UI. |
@@ -65,7 +66,7 @@ For every eligible campaign, the generated workbook includes four side-by-side t
 3. **Trigram** (three-token n-grams)
 4. **Search Term** (original queries with editable NE/NP and Comments columns)
 
-Each table contains impressions, clicks, spend, orders, sales, CTR, CVR, CPC, ACOS, and blank **NE/NP**/**Comments** columns with lookup placeholders for analyst workflows.
+Each table contains impressions, clicks, spend, orders, sales, CTR, CVR, CPC, ACOS, and blank **NE/NP**/**Comments** columns with lookup placeholders for analyst workflows. The **Search Term** sheet also reserves a navy-header **LLM** column for machine-generated notes.
 Each campaign appears on its own Excel sheet where the Monogram, Bigram, Trigram, and Search Term tables are laid out horizontally.
 
 Additional workbook behavior:

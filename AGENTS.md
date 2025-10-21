@@ -28,3 +28,5 @@ This repository powers the **Ecomlabs N-Gram Processor**.
   - `ENABLE_USAGE_LOGGING` (opt-in flag)
   - `SUPABASE_SERVICE_ROLE` (required only when logging is enabled)
 - Document the Supabase `client_profiles` table schema and permissions expectations when touching README/Docs.
+- Highlight the `brand_variations` chips added to the client profile manager and ensure the Supabase schema includes the matching `text[]` column when updating docs.
+- When describing workbook output, mention that the Search Term sheet now includes an `LLM` column styled with the navy tag header.
