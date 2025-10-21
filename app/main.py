@@ -151,7 +151,7 @@ TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
 _MATCH_PUNCT_RE = re.compile(r"[^\w\s]", re.UNICODE)
 _MATCH_SPACE_RE = re.compile(r"\s+")
 TAG_COLUMNS = ["Irrelevant", "Brand", "Competitor", "LLM"]
-NAVY_TAG_COLUMNS = {"Irrelevant", "Brand", "Competitor"}
+NAVY_TAG_COLUMNS = {"Irrelevant", "Brand", "Competitor", "LLM"}
 
 def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
