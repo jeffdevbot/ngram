@@ -186,7 +186,11 @@ def build_ngram(df: pd.DataFrame, n: int) -> pd.DataFrame:
     g["ACOS"] = (g["Spend"]/g["Sales 14d"]).replace([np.inf,-np.inf],0).fillna(0)
     g["NE/NP"] = ""
     g["Comments"] = ""
-    return g[cols_out].sort_values(["Sales 14d","Click"], ascending=[False, False]).reset_index(drop=True)
+    return (
+        g[cols_out]
+        .sort_values(["Click", "Sales 14d"], ascending=[False, False])
+        .reset_index(drop=True)
+    )
 
 # ── Input parsing ───────────────────────────────────────────────────────────────
 def read_backview(file_name: str, buf: bytes) -> pd.DataFrame:
@@ -592,6 +596,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         ].copy()
         raw["NE/NP"] = ""
         raw["Comments"] = ""
+        raw = raw.sort_values(["Click", "Sales 14d"], ascending=[False, False]).reset_index(drop=True)
 
         notes = list(cat_notes)
         if mono.empty:
