@@ -8,6 +8,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError
 from starlette.middleware.cors import CORSMiddleware
+from starlette.background import BackgroundTask
 from supabase import create_client
 import pandas as pd
 import numpy as np
@@ -46,6 +47,13 @@ def log_usage_async(payload: dict):
             _supabase.table("usage_events").insert(payload).execute()
     except Exception as e:
         print(f"[usage_log] failed: {e}")
+
+
+def _safe_unlink(path: str):
+    try:
+        os.unlink(path)
+    except FileNotFoundError:
+        pass
 
 auth_scheme = HTTPBearer(auto_error=True)
 
@@ -809,10 +817,12 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
     # cleanup large objects before returning
     del df, campaign_items
     gc.collect()
+    background_task = BackgroundTask(_safe_unlink, out_path)
     return FileResponse(
         out_path,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         filename=dl_name,
+        background=background_task,
     )
 
 
