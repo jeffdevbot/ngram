@@ -655,6 +655,14 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         wrap_fmt = book.add_format({"text_wrap": True})
         back_fmt = book.add_format({"color": "#666666", "italic": True, "underline": 1})
 
+        def excel_col_name(idx: int) -> str:
+            name = ""
+            while idx >= 0:
+                idx, rem = divmod(idx, 26)
+                name = chr(65 + rem) + name
+                idx -= 1
+            return name
+
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
             ws.write(START_ROW + 0, start_col, title, title_fmt)
             cols = list(dfx.columns)
@@ -771,10 +779,14 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
             col, _ = write_pretty_table(ws, col, "Search Term", item["raw"])
 
-            placeholder_start = col + 1
-            ws.write(START_ROW + 2, placeholder_start + 0, "Monogram", bold_fmt)
-            ws.write(START_ROW + 2, placeholder_start + 1, "Bigram", bold_fmt)
-            ws.write(START_ROW + 2, placeholder_start + 2, "Trigram", bold_fmt)
+            placeholder_base_col = 49  # AX column (0-indexed)
+            placeholder_headers = ["Monogram", "Bigram", "Trigram"]
+            for offset, label in enumerate(placeholder_headers):
+                ws.write(START_ROW + 2, placeholder_base_col + offset, label, bold_fmt)
+
+            mono_placeholder_col = excel_col_name(placeholder_base_col)
+            bi_placeholder_col = excel_col_name(placeholder_base_col + 1)
+            tri_placeholder_col = excel_col_name(placeholder_base_col + 2)
 
             first_data_excel_row = START_ROW + 4
             for r_i in range(len(item["mono"])):
@@ -782,21 +794,21 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
                 ws.write_formula(
                     (START_ROW + 3) + r_i,
                     mono_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(A{excel_row},AX:AX,0)),\"NP\",\"\")",
+                    f"=IF(ISNUMBER(MATCH(A{excel_row},{mono_placeholder_col}:{mono_placeholder_col},0)),\"NP\",\"\")",
                 )
             for r_i in range(len(item["bi"])):
                 excel_row = first_data_excel_row + r_i
                 ws.write_formula(
                     (START_ROW + 3) + r_i,
                     bigram_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(N{excel_row},AY:AY,0)),\"NP\",\"\")",
+                    f"=IF(ISNUMBER(MATCH(N{excel_row},{bi_placeholder_col}:{bi_placeholder_col},0)),\"NP\",\"\")",
                 )
             for r_i in range(len(item["tri"])):
                 excel_row = first_data_excel_row + r_i
                 ws.write_formula(
                     (START_ROW + 3) + r_i,
                     trigram_start_col + 10,
-                    f"=IF(ISNUMBER(MATCH(AA{excel_row},AZ:AZ,0)),\"NP\",\"\")",
+                    f"=IF(ISNUMBER(MATCH(AA{excel_row},{tri_placeholder_col}:{tri_placeholder_col},0)),\"NP\",\"\")",
                 )
 
             ws.set_zoom(110)

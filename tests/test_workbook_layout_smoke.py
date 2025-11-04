@@ -1,6 +1,7 @@
 import io
 import zipfile
 import re
+import xml.etree.ElementTree as ET
 
 from fastapi.testclient import TestClient
 
@@ -16,6 +17,7 @@ def test_campaign_sheet_has_four_blocks_and_np_formula():
     csv_content += "Campaign A,alpha beta gamma,30,3,7.5,2,20\n"
 
     xml = ""
+    shared_xml = ""
     try:
         with TestClient(app) as client:
             response = client.post(
@@ -31,6 +33,7 @@ def test_campaign_sheet_has_four_blocks_and_np_formula():
             assert len(sheet_names) >= 2, "Expected at least one campaign sheet"
             campaign_sheet_name = sorted(sheet_names)[1]
             xml = zf.read(campaign_sheet_name).decode("utf-8")
+            shared_xml = zf.read("xl/sharedStrings.xml").decode("utf-8")
     finally:
         app.dependency_overrides.pop(require_user, None)
 
@@ -40,3 +43,29 @@ def test_campaign_sheet_has_four_blocks_and_np_formula():
     assert "Search Term" in xml or "Search Terms" in xml
 
     assert re.search(r"MATCH\(\s*A\d+\s*,\s*AX:AX\s*,\s*0\)", xml), "Missing Monogram NP MATCH formula"
+
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    shared_root = ET.fromstring(shared_xml)
+    shared_strings = []
+    for si in shared_root.findall(f"{ns}si"):
+        text_parts = []
+        for t in si.findall(f".//{ns}t"):
+            text_parts.append(t.text or "")
+        shared_strings.append("".join(text_parts))
+
+    sheet_root = ET.fromstring(xml)
+
+    def read_cell(ref: str) -> str:
+        for cell in sheet_root.findall(f".//{ns}c"):
+            if cell.attrib.get("r") != ref:
+                continue
+            value = cell.find(f"{ns}v")
+            assert value is not None, f"Cell {ref} missing value"
+            if cell.attrib.get("t") == "s":
+                return shared_strings[int(value.text or 0)]
+            return value.text or ""
+        raise AssertionError(f"Cell {ref} not found in worksheet")
+
+    assert read_cell("AX6") == "Monogram"
+    assert read_cell("AY6") == "Bigram"
+    assert read_cell("AZ6") == "Trigram"
