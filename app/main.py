@@ -12,6 +12,7 @@ from starlette.background import BackgroundTask
 from supabase import create_client
 import pandas as pd
 import numpy as np
+from pandas.api.types import is_categorical_dtype, is_object_dtype, is_string_dtype
 import io, re
 import time, tempfile, gc
 # psutil is preferred for RSS; fall back to resource if unavailable
@@ -671,11 +672,20 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             return name
 
         def write_pretty_table(ws, start_col: int, title: str, dfx: pd.DataFrame) -> tuple[int, int]:
-            ws.write(START_ROW + 0, start_col, title, title_fmt)
+            ws.write_string(START_ROW + 0, start_col, title, title_fmt)
             cols = list(dfx.columns)
+            text_columns: set[str] = set()
             for j, col in enumerate(cols):
                 fmt = grey_hdr_fmt if col in ("NE/NP", "Comments") else header_fmt
-                ws.write(START_ROW + 2, start_col + j, col, fmt)
+                ws.write_string(START_ROW + 2, start_col + j, col, fmt)
+                series = dfx[col]
+                if (
+                    is_string_dtype(series.dtype)
+                    or is_object_dtype(series.dtype)
+                    or is_categorical_dtype(series.dtype)
+                    or col in {"N-gram", "Search Term", "Query"}
+                ):
+                    text_columns.add(col)
             for i, row in enumerate(dfx.itertuples(index=False), start=START_ROW + 3):
                 for j, val in enumerate(row):
                     col_name = cols[j]
@@ -683,6 +693,9 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
                         ws.write_number(i, start_col + j, float(val or 0), pct_fmt)
                     elif col_name == "CPC":
                         ws.write_number(i, start_col + j, float(val or 0), two_dec_fmt)
+                    elif col_name in text_columns:
+                        text_val = "" if pd.isna(val) else str(val)
+                        ws.write_string(i, start_col + j, text_val)
                     else:
                         ws.write(i, start_col + j, val)
             data_first_excel_row = (START_ROW + 3) + 1
@@ -708,7 +721,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
         # Header formatting (bold, borders)
         hdr_fmt = book.add_format({"bold": True, "bg_color": "#F2F2F2", "border": 1, "align": "left", "valign": "vcenter"})
         for j, h in enumerate(sum_headers):
-            summary_ws.write(0, j, h, hdr_fmt)
+            summary_ws.write_string(0, j, h, hdr_fmt)
 
         # Base formats for body cells
         text_left = book.add_format({"border": 1, "align": "left", "valign": "top"})
@@ -726,8 +739,8 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
 
         # Optional: small run info top-right (above table)
         runinfo_fmt = book.add_format({"italic": True, "font_color": "#666666"})
-        summary_ws.write(0, 9, f"Generated: {datetime.now():%Y-%m-%d %H:%M}", runinfo_fmt)
-        summary_ws.write(1, 9, f"Version: {APP_VERSION}", runinfo_fmt)
+        summary_ws.write_string(0, 9, f"Generated: {datetime.now():%Y-%m-%d %H:%M}", runinfo_fmt)
+        summary_ws.write_string(1, 9, f"Version: {APP_VERSION}", runinfo_fmt)
 
         row = 1
         sheet_name_map: dict[str, str] = {}
@@ -747,9 +760,9 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             cat_fmt = book.add_format({"border": 1, "align": "left", "valign": "vcenter", "bg_color": color_hex, "font_color": font_color, "bold": True})
 
             # A: Campaign (temporary plain text; hyperlink applied later)
-            summary_ws.write(row, 0, cname, text_left)
+            summary_ws.write_string(row, 0, str(cname), text_left)
             # B: Category (colored cell)
-            summary_ws.write(row, 1, cat_raw, cat_fmt)
+            summary_ws.write_string(row, 1, str(cat_raw), cat_fmt)
             # C–F: counts
             summary_ws.write_number(row, 2, len(item["raw"]), count_center)
             summary_ws.write_number(row, 3, len(item["mono"]), count_center)
@@ -757,7 +770,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             summary_ws.write_number(row, 5, len(item["tri"]), count_center)
             # G: Notes (wrap)
             notes_text = "; ".join(item["notes"]) if item["notes"] else ""
-            summary_ws.write(row, 6, notes_text, text_left_wrap)
+            summary_ws.write_string(row, 6, notes_text, text_left_wrap)
 
             sheet_name_map[cname] = item["sheet_name"]
             row += 1
@@ -768,8 +781,8 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             writer.sheets[sheet_name] = ws
             ws.set_tab_color(cat_color[item["category_key"]])
 
-            ws.write(0, 0, "Campaign:", bold_fmt)
-            ws.write(0, 1, item["campaign_name"], wrap_fmt)
+            ws.write_string(0, 0, "Campaign:", bold_fmt)
+            ws.write_string(0, 1, str(item["campaign_name"]), wrap_fmt)
             ws.write_url(1, 0, "internal:'Summary'!A1", back_fmt, "← Back to Summary")
             ws.set_row(0, 24)
             ws.set_column(1, 1, 60)
@@ -789,7 +802,7 @@ async def process_report(file: UploadFile = File(...), user=Depends(require_user
             placeholder_base_col = 49  # AX column (0-indexed)
             placeholder_headers = ["Monogram", "Bigram", "Trigram"]
             for offset, label in enumerate(placeholder_headers):
-                ws.write(START_ROW + 2, placeholder_base_col + offset, label, bold_fmt)
+                ws.write_string(START_ROW + 2, placeholder_base_col + offset, label, bold_fmt)
 
             mono_placeholder_col = excel_col_name(placeholder_base_col)
             bi_placeholder_col = excel_col_name(placeholder_base_col + 1)

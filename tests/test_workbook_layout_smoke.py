@@ -15,6 +15,7 @@ def test_campaign_sheet_has_four_blocks_and_np_formula():
     csv_content += "Campaign A,alpha,10,1,2.5,0,0\n"
     csv_content += "Campaign A,alpha beta,20,2,5.0,1,10\n"
     csv_content += "Campaign A,alpha beta gamma,30,3,7.5,2,20\n"
+    csv_content += "Campaign A,8-10,40,4,9.0,3,30\n"
 
     xml = ""
     shared_xml = ""
@@ -69,3 +70,18 @@ def test_campaign_sheet_has_four_blocks_and_np_formula():
     assert read_cell("AX6") == "Monogram"
     assert read_cell("AY6") == "Bigram"
     assert read_cell("AZ6") == "Trigram"
+
+    hyphen_cell_types = []
+    for cell in sheet_root.findall(f".//{ns}c"):
+        value = cell.find(f"{ns}v")
+        if value is None:
+            continue
+        if cell.attrib.get("t") == "s":
+            text_value = shared_strings[int(value.text or 0)]
+        else:
+            text_value = value.text or ""
+        if text_value == "8-10":
+            hyphen_cell_types.append(cell.attrib.get("t"))
+
+    assert hyphen_cell_types, "Expected to find the hyphenated n-gram value in the worksheet"
+    assert all(cell_type == "s" for cell_type in hyphen_cell_types), "Hyphenated text should be stored as a shared string"
