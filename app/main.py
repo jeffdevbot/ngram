@@ -132,11 +132,13 @@ def healthz():
 
 # ── Regex helpers ──────────────────────────────────────────────────────────────
 ASIN_RE  = re.compile(r"^[a-z0-9]{10}$", re.I)
-TOKEN_RE = re.compile(r"[^a-z0-9\s]+", re.I)
+TOKEN_RE = re.compile(r"[^\w\s-]+", re.UNICODE)
 
 def clean_query_str(q: str) -> str:
     q = str(q).strip().lower()
     q = TOKEN_RE.sub(" ", q)
+    q = re.sub(r"_+", " ", q)
+    q = re.sub(r"-{2,}", "-", q)
     return re.sub(r"\s+", " ", q).strip()
 
 # ── Numeric sanitizer (currency/format agnostic, dot-decimal only) ────────────
